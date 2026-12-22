@@ -121,3 +121,8 @@ class TestResidueRegressions:
     def test_empty_comment(self) -> None:
         p = Params.from_smiles("CCO")
         assert len(Params.loads("#\n" + p.dumps()).ATOM) == len(p.ATOM)
+
+    def test_empty_inline_comment(self) -> None:
+        p = Params.loads("TYPE LIGAND #\n")
+        assert p.TYPE[0].body == "LIGAND"
+        assert not p.comments

@@ -56,7 +56,8 @@ class _ParamsIoMixin(_ParamsInitMixin):
                 match2 = re.match("(.*?) ?#(.*)", body)
                 assert match2 is not None
                 body, comment = match2.groups()
-                self.comments.append(comment)
+                if comment.strip():
+                    self.comments.append(comment)
             if "CONNECT" in header:
                 self.CONNECT.append(
                     dict(atom_name=body, connect_type=header, index=len(self.CONNECT) + 1)
