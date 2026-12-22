@@ -7,6 +7,7 @@ in the initialisation of ``Params``
     """
 
 import logging
+import math
 import re
 from collections import abc
 from dataclasses import dataclass
@@ -576,9 +577,15 @@ class ATOMEntry:
     rtype: str
     mtype: str = "X"
     partial: float = 0
+    alternate_partial: float | None = None
 
     def __str__(self) -> str:
-        return f"ATOM {self.name: >4} {self.rtype: >4} {self.mtype: >4}   {self.partial:.7f}"
+        charge = f"{self.partial:.7f}"
+        if float(charge) != self.partial:
+            charge = repr(float(self.partial))
+        if self.alternate_partial is not None:
+            charge += f" {self.alternate_partial}"
+        return f"ATOM {self.name: >4} {self.rtype: >4} {self.mtype: >4}   {charge}"
 
     def _repr_html_(self):
         return (
@@ -601,20 +608,19 @@ class ATOMEntry:
         return hash(self.name)
 
     @classmethod
-    def from_str(cls, text: str):
-        rex = re.match(
-            r"(?P<name>.{1,4})\s*(?P<rtype>.{1,4})\s*(?P<mtype>.{1,4})\s*(?P<partial>[-\d\.]+)",
-            text.rstrip(),
-        )
-        if rex is None:
+    def from_str(cls, text: str) -> "ATOMEntry":
+        fields = text.split()
+        number = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
+        if len(fields) not in (4, 5) or len(fields[0]) > 4 or not all(
+            re.fullmatch(number, token) and math.isfinite(float(token)) for token in fields[3:]
+        ):
             raise ValueError(f'ATOM entry "{text}" is not formatted correctly')
-        data = rex.groupdict()
-        return cls(
-            name=data["name"],
-            rtype=data["rtype"],
-            mtype=data["mtype"],
-            partial=float(data["partial"]),
-        )
+        name, rtype, mtype, value = fields[:4]
+        alternate = float(fields[4]) if len(fields) == 5 else None
+        # Preserve PDB alignment only when the first four columns contain just the name.
+        if text[:4].strip() == name:
+            name = text[:4]
+        return cls(name=name, rtype=rtype, mtype=mtype, partial=float(value), alternate_partial=alternate)
 
 
 Entries.choices["ATOM"] = (ATOMEntry, Singletony.multiton)
@@ -666,7 +672,7 @@ class CHARGEEntry:
     charge: str  # e.g. "+1" or "-1"
 
     def __str__(self) -> str:
-        return f"CHARGE {self.atom} FORMAL {self.charge}"
+        return f"CHARGE {self.atom.strip()} FORMAL {self.charge}"
 
     def _repr_html_(self):
         return f"{html_span('CHARGE')} {self.atom} {html_span(self.charge)}"

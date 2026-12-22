@@ -464,3 +464,20 @@ The author, Matteo Ferla, is not affiliated with either Rosetta or RDKit.
 [![Matteo Ferla stackexchange](https://img.shields.io/stackexchange/bioinformatics/r/6322?logo=stackexchange)](https://bioinformatics.stackexchange.com/users/6322) 
 [![Matteo Ferla googlemail](https://img.shields.io/badge/email-gmail-informational&logo=googlemail)](https://mailhide.io/e/Ey3RNO2G) 
 [![Matteo Ferla Oxford](https://img.shields.io/badge/email-Oxford-informational&logo=googlemail)](https://mailhide.io/e/Y1dbgyyE)
+
+## Migrating existing params files
+
+Earlier readers could consume part of a partial charge as the MM type when fields
+were separated by a single space. Re-read original files before converting them.
+If an earlier conversion already changed the charge values, regenerate them from
+the original molecule or charge source. Check per-atom values as well as totals.
+
+Newly generated alpha amino acids use the peptide connection length of 1.328685 Å.
+The generator leaves unspecified stereochemistry unassigned and no longer assumes
+an alanine backbone template. Check custom scoring settings and regenerate rotamer
+tables and torsion restraints if the atom tree or CHI numbering changes. Loading
+an existing file preserves its explicit internal coordinates and torsions.
+
+Atom names must be unique. A conflicting rename raises an error. Use a spare name
+when swapping labels and verify atom correspondence from the molecular graph
+before transferring charges or restraints between molecules.

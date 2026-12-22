@@ -1,6 +1,7 @@
 import pytest
 
 from rdkit_to_params import Params
+from rdkit_to_params.constraint import Constraints
 from rdkit_to_params.entries import ATOMEntry, UNKNOWNEntry
 
 
@@ -42,3 +43,77 @@ class TestResidueRegressions:
         assert not set(p.PROPERTIES[0].values) & {"L_AA", "D_AA"}
         assert not p.CHI
         assert not p.FIRST_SIDECHAIN_ATOM
+
+    @pytest.mark.parametrize("value", ["-0.271139095475", "0.271139095475", "+1.23e-5"])
+    @pytest.mark.parametrize("gap", [" ", "  ", "   ", "\t"])
+    def test_atom_roundtrip(self, value: str, gap: str) -> None:
+        entry = ATOMEntry.from_str(f"CX18 CH3 X{gap}{value}")
+        assert entry.mtype.strip() == "X"
+        assert entry.partial == float(value)
+        assert ATOMEntry.from_str(str(entry)[5:]).partial == entry.partial
+
+    @pytest.mark.parametrize("value", ["nan", "1.2junk", "1 2 3", "1e999"])
+    def test_invalid_charge(self, value: str) -> None:
+        with pytest.raises(ValueError):
+            ATOMEntry.from_str(f" C1  CH3 X {value}")
+
+    @pytest.mark.parametrize(("old", "new"), [("C1", "C2"), ("C2", "C1")])
+    def test_collision(self, old: str, new: str) -> None:
+        p = Params.from_smiles("CCO")
+        for obj in (p, Params.loads(p.dumps())):
+            before = obj.dumps()
+            with pytest.raises(ValueError):
+                obj.rename_atom_by_name(old, new)
+            assert obj.dumps() == before
+            if obj.mol:
+                assert obj.get_atom_by_name(old)
+
+    def test_formal_output(self) -> None:
+        p = Params.from_smiles("CC(=O)[O-]")
+        assert str(p.CHARGE[0]) == f"CHARGE {p.CHARGE[0].atom.strip()} FORMAL -1"
+
+    def test_secondary_charge(self) -> None:
+        entry = ATOMEntry.from_str(" N   Nbb  NH1  -0.6046255 -0.350")
+        assert entry.partial == -0.6046255
+        assert float(str(entry).split()[-1]) == -0.35
+
+    @pytest.mark.parametrize("side", [
+        "C", "CC(C)C", "C(C)C", "[C@H](C)CC", "CO", "[C@@H](O)C", "CS", "CCSC",
+        "CCCC[NH3+]", "CCCNC(=[NH2+])N", "CC(=O)[O-]", "CCC(=O)[O-]", "CC(=O)N",
+        "CCC(=O)N", "Cc1ccccc1", "Cc1ccc(O)cc1", "Cc1c[nH]cn1", "Cc1c[nH]c2ccccc12", "CC",
+    ])
+    def test_sidechains(self, side: str) -> None:
+        p = Params.from_smiles(f"*N[C@@H]({side})C(=O)*")
+        assert "L_AA" in p.PROPERTIES[0].values
+        parents = {i.child.strip(): i.parent.strip() for i in p.ICOOR_INTERNAL}
+        for chi in p.CHI:
+            assert parents[chi.third.strip()] == chi.second.strip()
+            assert chi.third.strip() not in {"CA", "N", "C"}
+        if side in {"CC(=O)N", "CCC(=O)N"}:
+            assert len(p.CHI) == side.count("C")
+        for proton in p.PROTON_CHI:
+            assert p.CHI[proton.chi_index - 1].fourth.strip().startswith("H")
+
+    def test_proline(self) -> None:
+        p = Params.from_smiles("*N1CCC[C@H]1C(=O)*")
+        assert "L_AA" in p.PROPERTIES[0].values
+        assert not p.CHI
+
+    def test_coordinate_instance(self) -> None:
+        p = Params.from_smiles("CCO")
+        result = Constraints.make_coordinate_constraints(p.mol, "1A", "2A")
+        assert isinstance(result, Constraints)
+
+    @pytest.mark.parametrize("stereo", ["@@", "@"])
+    def test_polymer_motion(self, stereo: str) -> None:
+        params = Params.from_smiles(f"*N[C{stereo}H](Cc1ccccc1)C(=O)*", name="ZFY")
+        pose = Params.loads(params.dumps()).to_polymeric_pose()
+        residue = pose.residue(2)
+        assert residue.type().is_d_aa() == (stereo == "@")
+        assert residue.nchi() == 2
+        for conn in (residue.type().lower_connect(), residue.type().upper_connect()):
+            assert conn.icoor().d() == pytest.approx(1.328685)
+        for i in (1, 2):
+            before = tuple(pose.residue(2).xyz("CD1"))
+            pose.set_chi(i, 2, pose.chi(i, 2) + 30)
+            assert tuple(pose.residue(2).xyz("CD1")) != pytest.approx(before)

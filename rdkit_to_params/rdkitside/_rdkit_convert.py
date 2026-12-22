@@ -376,6 +376,9 @@ class _RDKitCovertMixin(_RDKitPrepMixin):
                 queue.append((center, child))
                 if bond.IsInRing() or bond.GetBondType() != Chem.BondType.SINGLE:
                     continue
+                # ↓ Exclude conjugated amide and guanidinium C–N rotations.
+                if bond.GetIsConjugated() and {center.GetAtomicNum(), child.GetAtomicNum()} == {6, 7}:
+                    continue
                 if parents.get(idx) == center.GetIdx():
                     self._emit_chi(center, child, ring_idxs, parents, previous)
 
@@ -510,7 +513,8 @@ class _RDKitCovertMixin(_RDKitPrepMixin):
             fourth=self._get_PDBInfo_atomname(d_atom),
         ))
         # ↓ PROTON_CHI: reference this CHI if it involves a polar atom with H
-        self._maybe_add_proton_chi(chi_idx, c_atom, d_atom, ring_idxs)
+        if previous is None or d_atom.GetAtomicNum() == 1:
+            self._maybe_add_proton_chi(chi_idx, c_atom, d_atom, ring_idxs)
 
     @staticmethod
     def _count_h_neighbors(atom: Chem.Atom, ring_idxs: set[int]) -> int:
@@ -979,11 +983,11 @@ class _RDKitCovertMixin(_RDKitPrepMixin):
         self.mol = mol.GetMol()
         self._undescribed = deque(self.mol.GetAtoms())
         self.ordered_atoms = []
-        atoms = mol.GetAtoms()
+        atoms = list(mol.GetAtoms())
         self._add_icoor([atoms[0], atoms[0], atoms[1], atoms[2]])
         self._add_icoor([atoms[1], atoms[0], atoms[1], atoms[2]])
         self._add_icoor([atoms[2], atoms[1], atoms[0], atoms[2]])
-        self.ordered_atoms = self.mol.GetAtoms()
+        self.ordered_atoms = list(self.mol.GetAtoms())
         # no idea why but the atoms in ordered_atoms get altered and this segfaults
         # calling any getter results in a segfault
 
