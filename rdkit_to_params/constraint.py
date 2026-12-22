@@ -359,7 +359,7 @@ class Constraints:
         for i, atom in enumerate(mol.GetAtoms()):
             if atom.GetSymbol() == "*":
                 continue
-            elif sstdevs is not None:
+            elif stdevs is not None:
                 n = atom.GetProp("_AtomName").strip() if atom.HasProp("_AtomName") else None
                 if i in sstdevs and sstdevs[i] not in (
                     float("inf"),

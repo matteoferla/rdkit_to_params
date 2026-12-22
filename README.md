@@ -481,3 +481,8 @@ an existing file preserves its explicit internal coordinates and torsions.
 Atom names must be unique. A conflicting rename raises an error. Use a spare name
 when swapping labels and verify atom correspondence from the molecular graph
 before transferring charges or restraints between molecules.
+
+D/L assignment uses the alpha hydrogen as a stereochemical reference. For a
+specified chiral alpha centre with two non-hydrogen side chains, generation
+raises `ValueError` because the generator cannot choose which substituent
+defines the side chain. Unspecified and achiral centres remain unlabelled.

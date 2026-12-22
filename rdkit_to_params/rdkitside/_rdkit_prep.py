@@ -285,6 +285,9 @@ class _RDKitPrepMixin(_RDKitRenameMixin):
         if not self.mol.GetAtomWithIdx(0).HasProp(pcharge_prop_name):
             self.log.debug(f"... Adding partial charges (prop: {pcharge_prop_name})")
             self._add_partial_charges(pcharge_prop_name)
+        for atom in self.mol.GetAtoms():
+            if atom.HasProp(pcharge_prop_name) and not math.isfinite(atom.GetDoubleProp(pcharge_prop_name)):
+                atom.SetDoubleProp(pcharge_prop_name, 0.0)
         self._fix_atom_names()
         if self.generic is True:
             self._add_genrtypes()
@@ -664,6 +667,8 @@ class _RDKitPrepMixin(_RDKitRenameMixin):
                 aa_map[" N  "] = "Npro"
             ca = self.get_atom_by_name(" CA ")
             alpha_h = [a for a in ca.GetNeighbors() if a.GetAtomicNum() == 1]
+            if not alpha_h and ca.GetChiralTag() != Chem.ChiralType.CHI_UNSPECIFIED:
+                raise ValueError("Cannot assign D/L at a chiral alpha carbon without a reference hydrogen")
             for i, atom in enumerate(alpha_h, start=2):
                 self.rename_atom(atom, " HA " if len(alpha_h) == 1 else f" HA{i}")
             if self.greekification:
@@ -799,10 +804,6 @@ class _RDKitPrepMixin(_RDKitRenameMixin):
         for i, atom in enumerate(self.mol.GetAtoms()):
             if i in changed:
                 atom.SetAtomicNum(0)
-                atom.SetDoubleProp(pcharge_prop_name, 0.0)
-                continue
-            gc = atom.GetDoubleProp(pcharge_prop_name)
-            if not math.isfinite(gc):
                 atom.SetDoubleProp(pcharge_prop_name, 0.0)
 
     def set_partial_charges_from_list(

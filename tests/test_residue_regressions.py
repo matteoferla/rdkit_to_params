@@ -103,6 +103,7 @@ class TestResidueRegressions:
         p = Params.from_smiles("CCO")
         result = Constraints.make_coordinate_constraints(p.mol, "1A", "2A")
         assert isinstance(result, Constraints)
+        assert result.coordinate_constraint.count("HARMONIC 0 1") == p.mol.GetNumAtoms()
 
     @pytest.mark.parametrize("stereo", ["@@", "@"])
     def test_polymer_motion(self, stereo: str) -> None:
@@ -126,3 +127,26 @@ class TestResidueRegressions:
         p = Params.loads("TYPE LIGAND #\n")
         assert p.TYPE[0].body == "LIGAND"
         assert not p.comments
+
+    def test_chlorine_alignment(self) -> None:
+        p = Params.from_smiles("CCCl")
+        assert p.rename_atom_by_name("CL1", "CL2") == "CL2 "
+        assert p.get_correct_atomname("CL2") == "CL2 "
+
+    def test_preconversion_collision(self) -> None:
+        p = Params.load_smiles("CCO")
+        with pytest.raises(ValueError):
+            p.rename_atom_by_name("C1", "C2")
+        assert p.get_atom_by_name("C1")
+
+    def test_ambiguous_alpha(self) -> None:
+        with pytest.raises(ValueError, match="alpha"):
+            Params.from_smiles("*N[C@@](C)(Cc1ccccc1)C(=O)*")
+
+    @pytest.mark.parametrize("value", [float("nan"), float("inf")])
+    def test_precomputed_charge(self, value: float) -> None:
+        mol = Params.load_smiles("CCO").mol
+        mol.GetAtomWithIdx(0).SetDoubleProp("_GasteigerCharge", value)
+        mol.GetAtomWithIdx(1).SetDoubleProp("_GasteigerCharge", 0.125)
+        p = Params.from_mol(mol)
+        assert [a.partial for a in p.ATOM][:2] == [0, 0.125]
