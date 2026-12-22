@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import os
 import re
 import string
@@ -179,6 +180,7 @@ class _RDKitPrepMixin(_RDKitRenameMixin):
     PROPERTIES: Entries
     FIRST_SIDECHAIN_ATOM: Entries
     BACKBONE_AA: Entries
+    NET_FORMAL_CHARGE: Entries
     greekification: bool
 
     def __init__(self) -> None:  # noqa
@@ -188,6 +190,21 @@ class _RDKitPrepMixin(_RDKitRenameMixin):
         self.mol: Chem.Mol = None  # type: ignore[assignment]  # Set by load_mol/load_smiles
         self.generic = False
         self._rtype: list[Any] = []
+
+    @staticmethod
+    def _get_net_formal_charge(mol: Chem.Mol) -> int:
+        """Return net formal charge, excluding neutral connection dummy atoms."""
+        charged_dummy_indices = [
+            atom.GetIdx()
+            for atom in mol.GetAtoms()
+            if atom.GetAtomicNum() == 0 and atom.GetFormalCharge() != 0
+        ]
+        if charged_dummy_indices:
+            raise ValueError(
+                "Molecules with charged dummy atoms are unsupported; "
+                f"found charged dummy atom indices {charged_dummy_indices}"
+            )
+        return sum(atom.GetFormalCharge() for atom in mol.GetAtoms() if atom.GetAtomicNum() != 0)
 
     @classmethod
     def load_mol(
@@ -209,6 +226,7 @@ class _RDKitPrepMixin(_RDKitRenameMixin):
         """
         self = cls()
         self.log.debug("`load_mol` called...")
+        cls._get_net_formal_charge(mol)
         self.mol = mol
         self.generic = generic
         self.TYPE.append("LIGAND")
@@ -237,6 +255,7 @@ class _RDKitPrepMixin(_RDKitRenameMixin):
         mol = Chem.MolFromSmiles(smiles)
         if mol is None:
             raise ValueError("The SMILES string could not be converted")
+        cls._get_net_formal_charge(mol)
         mol.SetProp("_Name", name if name else "LIG")
         mol = Chem.AddHs(mol, addCoords=bool(mol.GetNumConformers()))
         # cannot embed more than one dummy
@@ -249,7 +268,7 @@ class _RDKitPrepMixin(_RDKitRenameMixin):
                 changed.append(atom.GetIdx())
         AllChem.EmbedMolecule(mol)  # type: ignore[attr-defined]
         AllChem.MMFFOptimizeMolecule(mol)  # type: ignore[attr-defined]
-        AllChem.ComputeGasteigerCharges(mol)  # type: ignore[attr-defined]
+        # ↓ load_mol computes and sanitises charges after the dummy atoms are restored.
         for atomIdx in changed:
             mol.GetAtomWithIdx(atomIdx).SetAtomicNum(0)
         # operate upon!
@@ -266,6 +285,9 @@ class _RDKitPrepMixin(_RDKitRenameMixin):
         if not self.mol.GetAtomWithIdx(0).HasProp(pcharge_prop_name):
             self.log.debug(f"... Adding partial charges (prop: {pcharge_prop_name})")
             self._add_partial_charges(pcharge_prop_name)
+        for atom in self.mol.GetAtoms():
+            if atom.HasProp(pcharge_prop_name) and not math.isfinite(atom.GetDoubleProp(pcharge_prop_name)):
+                atom.SetDoubleProp(pcharge_prop_name, 0.0)
         self._fix_atom_names()
         if self.generic is True:
             self._add_genrtypes()
@@ -644,9 +666,11 @@ class _RDKitPrepMixin(_RDKitRenameMixin):
             else:
                 aa_map[" N  "] = "Npro"
             ca = self.get_atom_by_name(" CA ")
-            for neigh in ca.GetNeighbors():
-                if neigh.GetSymbol() == "H":
-                    self.rename_atom(neigh, " HA ")
+            alpha_h = [a for a in ca.GetNeighbors() if a.GetAtomicNum() == 1]
+            if not alpha_h and ca.GetChiralTag() != Chem.ChiralType.CHI_UNSPECIFIED:
+                raise ValueError("Cannot assign D/L at a chiral alpha carbon without a reference hydrogen")
+            for i, atom in enumerate(alpha_h, start=2):
+                self.rename_atom(atom, " HA " if len(alpha_h) == 1 else f" HA{i}")
             if self.greekification:
                 self.greekify()
             # add rtypes
@@ -656,10 +680,16 @@ class _RDKitPrepMixin(_RDKitRenameMixin):
             # add properties
             self.PROPERTIES.append("PROTEIN")
             self.PROPERTIES.append("ALPHA_AA")
-            self.PROPERTIES.append("L_AA")
-            # HYDROPHOBIC ALIPHATIC
-            self.FIRST_SIDECHAIN_ATOM.append("CB")
-            self.BACKBONE_AA.append("ALA")
+            # ↓ Compare N, side chain and carbonyl directly. CIP priorities differ for cysteine.
+            for stereo, label in (("@@", "L_AA"), ("@", "D_AA")):
+                query = Chem.MolFromSmarts(f"N[C{stereo}H]([!#1])C(=O)")
+                matches = self.mol.GetSubstructMatches(query, useChirality=True)
+                if any(m[1] == ca.GetIdx() and m[3] == self.get_atom_by_name("C").GetIdx()
+                       for m in matches):
+                    self.PROPERTIES.append(label)
+                    break
+            if len(alpha_h) < 2:
+                self.FIRST_SIDECHAIN_ATOM.append("CB")
 
     def greekify(self, ascii: bool = True) -> None:
         """
@@ -774,8 +804,6 @@ class _RDKitPrepMixin(_RDKitRenameMixin):
         for i, atom in enumerate(self.mol.GetAtoms()):
             if i in changed:
                 atom.SetAtomicNum(0)
-            gc = atom.GetDoubleProp(pcharge_prop_name)
-            if str(gc) != "nan":
                 atom.SetDoubleProp(pcharge_prop_name, 0.0)
 
     def set_partial_charges_from_list(

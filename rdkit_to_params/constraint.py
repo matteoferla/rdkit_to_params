@@ -337,7 +337,7 @@ class Constraints:
         stdevs: dict[str | int, float] | None = None,
     ) -> Constraints:
         """
-        Returns an instance (or the same instance if called as a bound method) with added ``.coordinate_constraint``.
+        Returns a new instance with ``.coordinate_constraint``.
         If no stdevs are supplied all non dummy atoms have a HARMONIC with std 1.
 
         :param mol:
@@ -348,11 +348,7 @@ class Constraints:
         :type stdevs: Union[str,int], float]]
         :return:
         """
-        if hasattr(celf, "__class__"):
-            self = celf
-        else:
-            cls = celf
-            self = cls.mock()
+        self: Constraints = celf.mock()
         self.nominalize(mol)
         lines = []
         conf = mol.GetConformer()
@@ -363,7 +359,7 @@ class Constraints:
         for i, atom in enumerate(mol.GetAtoms()):
             if atom.GetSymbol() == "*":
                 continue
-            elif sstdevs is not None:
+            elif stdevs is not None:
                 n = atom.GetProp("_AtomName").strip() if atom.HasProp("_AtomName") else None
                 if i in sstdevs and sstdevs[i] not in (
                     float("inf"),
@@ -388,7 +384,7 @@ class Constraints:
                 + f"{pos.x} {pos.y} {pos.z} HARMONIC 0 {w}\n"
             )
         self.coordinate_constraint += "".join(lines)
-        return self  # type: ignore[return-value]
+        return self
 
     @classmethod
     def make_inverse_coordinate_constraints_by_neighbours(

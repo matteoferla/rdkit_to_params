@@ -286,15 +286,26 @@ class Params(_ParamsIoMixin, _RDKitMixin, _PoserMixin):  # type: ignore[misc]
         elif oldname == newname:
             return newname
         else:
+            if self.ATOM and not self._is_connection_atom(oldname):
+                candidate = self._validate_and_format_newname(newname).strip()
+                if any(a.name.strip() == candidate and a.name.strip() != oldname.strip()
+                       for a in self.ATOM):
+                    raise ValueError(f"{newname} is already taken.")
             # rdkit mol
             if self.mol:
                 atom = self.get_atom_by_name(oldname)
-                newname = self.pad_name(newname, atom)
-                atom.GetPDBResidueInfo().SetName(newname)
+                newname = self.pad_name(newname.upper(), atom)
+                for other in self.mol.GetAtoms():
+                    info = other.GetPDBResidueInfo()
+                    if (info and other.GetIdx() != atom.GetIdx()
+                            and info.GetName().strip() == newname.strip()):
+                        raise ValueError(f"{newname} is already taken.")
             else:
                 newname = self.pad_name(newname)
             # params
             self._rename_atom_in_entries(oldname, newname)
+            if self.mol:
+                atom.GetPDBResidueInfo().SetName(newname)
             return newname
 
     def _rename_atom_in_entries(self, oldname, newname):
@@ -363,8 +374,6 @@ class Params(_ParamsIoMixin, _RDKitMixin, _PoserMixin):  # type: ignore[misc]
     def _update_atom_list(self, oldname: str, newname: str) -> None:
         """Update atom name in ATOM list."""
         for atom in self.ATOM:
-            if atom.name == newname:
-                raise ValueError(f"{newname} is already taken.")
             if atom.name == oldname:
                 atom.name = newname
                 break
@@ -404,7 +413,7 @@ class Params(_ParamsIoMixin, _RDKitMixin, _PoserMixin):  # type: ignore[misc]
     def _update_generic_entries(self, oldname: str, newname: str) -> None:
         """Update atom name in generic text entries using regex."""
         entry_types = ("ATOM_ALIAS", "NBR_ATOM", "FIRST_SIDECHAIN_ATOM", "ADD_RING")
-        pattern = r"(?<!\w)" + oldname.strip() + r"(?!\w)"
+        pattern = r"(?<!\w)" + re.escape(oldname.strip()) + r"(?!\w)"
 
         for entry_type in entry_types:
             for entry in getattr(self, entry_type):
