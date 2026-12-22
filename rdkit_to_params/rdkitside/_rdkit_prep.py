@@ -644,9 +644,9 @@ class _RDKitPrepMixin(_RDKitRenameMixin):
             else:
                 aa_map[" N  "] = "Npro"
             ca = self.get_atom_by_name(" CA ")
-            for neigh in ca.GetNeighbors():
-                if neigh.GetSymbol() == "H":
-                    self.rename_atom(neigh, " HA ")
+            alpha_h = [a for a in ca.GetNeighbors() if a.GetAtomicNum() == 1]
+            for i, atom in enumerate(alpha_h, start=2):
+                self.rename_atom(atom, " HA " if len(alpha_h) == 1 else f" HA{i}")
             if self.greekification:
                 self.greekify()
             # add rtypes
@@ -656,10 +656,16 @@ class _RDKitPrepMixin(_RDKitRenameMixin):
             # add properties
             self.PROPERTIES.append("PROTEIN")
             self.PROPERTIES.append("ALPHA_AA")
-            self.PROPERTIES.append("L_AA")
-            # HYDROPHOBIC ALIPHATIC
-            self.FIRST_SIDECHAIN_ATOM.append("CB")
-            self.BACKBONE_AA.append("ALA")
+            # ↓ Compare N, side chain and carbonyl directly. CIP priorities differ for cysteine.
+            for stereo, label in (("@@", "L_AA"), ("@", "D_AA")):
+                query = Chem.MolFromSmarts(f"N[C{stereo}H]([!#1])C(=O)")
+                matches = self.mol.GetSubstructMatches(query, useChirality=True)
+                if any(m[1] == ca.GetIdx() and m[3] == self.get_atom_by_name("C").GetIdx()
+                       for m in matches):
+                    self.PROPERTIES.append(label)
+                    break
+            if len(alpha_h) < 2:
+                self.FIRST_SIDECHAIN_ATOM.append("CB")
 
     def greekify(self, ascii: bool = True) -> None:
         """

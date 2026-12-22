@@ -9,6 +9,10 @@ Create or modify Rosetta params files (topology files) from scratch, RDKit mols 
 [![https img shields io github last commit matteoferla rdkit_to_params logo github](https://img.shields.io/github/last-commit/matteoferla/rdkit_to_params?logo=github)](https://github.com/matteoferla/rdkit_to_params)
 [![https img shields io github commit activity m matteoferla rdkit_to_params logo github](https://img.shields.io/github/commit-activity/m/matteoferla/rdkit_to_params?logo=github)](https://github.com/matteoferla/rdkit_to_params)
 
+This package writes Rosetta 3 `.params` files. For tmol residue YAML, use
+[`tmol.ligand`](https://github.com/RosettaCommons/tmol/tree/master/tmol/ligand)
+to prepare a molecule with `prepare_ligand_from_smiles` and export it with `write_params_file`.
+
 ## Installation
 
 To install from pip type:

@@ -578,7 +578,7 @@ class ATOMEntry:
     partial: float = 0
 
     def __str__(self) -> str:
-        return f"ATOM {self.name: >4} {self.rtype: >4} {self.mtype: >4} {self.partial:.7f}"
+        return f"ATOM {self.name: >4} {self.rtype: >4} {self.mtype: >4}   {self.partial:.7f}"
 
     def _repr_html_(self):
         return (
@@ -894,8 +894,11 @@ Entries.choices["ACT_COORD_ATOMS"] = (ACT_COORD_ATOMSEntry, Singletony.singleton
 
 class UNKNOWNEntry(GenericEntry):
     @classmethod
-    def from_str(cls, text):
-        return cls(**re.match(r"(?P<header>\w+) (?P<body>.*)^", text.rstrip()).groupdict())
+    def from_str(cls, text: str) -> "UNKNOWNEntry":
+        match = re.fullmatch(r"(?P<header>\w+)[ \t]+(?P<body>.*)", text.rstrip("\r\n"))
+        if match is None:
+            raise ValueError(f"Invalid params entry: {text!r}")
+        return cls(**match.groupdict())
 
 
 Entries.choices["<UNKNOWN>"] = (UNKNOWNEntry, Singletony.multiton)

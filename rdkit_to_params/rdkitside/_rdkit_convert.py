@@ -49,8 +49,6 @@ class _RDKitCovertMixin(_RDKitPrepMixin):
         "AA", "PROPERTIES", "VARIANT", "<UNKNOWN>",
         "RAMA_PREPRO_FILENAME", "RAMA_PREPRO_RESNAME",
     })
-    # ↓ backbone atoms that should never appear in CHI entries for amino acids
-    _BACKBONE_ATOMS = frozenset({"N", "CA", "C", "O", "H", "HA", "UPPER", "LOWER", "OXT"})
 
     def convert_mol(self, pcharge_prop_name: str = "_GasteigerCharge") -> None:
         """Convert the RDKit mol into Rosetta params entries."""
@@ -119,24 +117,27 @@ class _RDKitCovertMixin(_RDKitPrepMixin):
         self._undescribed = deque(self.mol.GetAtoms())
         self.ordered_atoms: list[Chem.Atom] = []
         self._rotation_count = 0
-        if self.is_aminoacid():
-            self._icoor_aminoacid_bootstrap()
+        backbone = self._alpha_backbone()
+        if backbone:
+            self._icoor_aminoacid_bootstrap(*backbone)
         else:
             self._icoor_ligand_bootstrap()
         self.log.debug("Parsing forth line onwards")
         self._icoor_remaining_atoms()
 
-    def _icoor_aminoacid_bootstrap(self) -> None:
-        """Emit the first 6 ICOOR lines for an amino acid (N, CA, C, UPPER, O, LOWER)."""
-        N = self.get_atom_by_name("N")
-        CA = self.get_atom_by_name("CA")
-        C = self.get_atom_by_name("C")
+    def _icoor_aminoacid_bootstrap(self, n: int, ca: int, carbonyl: int) -> None:
+        """Root free and polymer amino acids on N–CA–C regardless of SMILES order."""
+        N, CA, C = (self.mol.GetAtomWithIdx(i) for i in (n, ca, carbonyl))
         self._add_icoor([N, N, CA, C])
         self._add_icoor([CA, N, CA, C])
         self._add_icoor([C, CA, N, C])
-        self._add_icoor([self.get_atom_by_name("UPPER"), C, CA, N])
+        if not self.is_aminoacid():
+            return
+        # ↓ Rosetta fa_standard peptide C–N length in Å. Dummies have no bond chemistry.
+        peptide_length = 1.328685
+        self._add_icoor([self.get_atom_by_name("UPPER"), C, CA, N], distance=peptide_length)
         self._add_icoor([self.get_atom_by_name("O"), C, CA, self.get_atom_by_name("UPPER")])
-        self._add_icoor([self.get_atom_by_name("LOWER"), N, CA, C])
+        self._add_icoor([self.get_atom_by_name("LOWER"), N, CA, C], distance=peptide_length)
 
     def _icoor_ligand_bootstrap(self) -> None:
         """Find a valid root triplet and emit the first 3 ICOOR lines for a ligand."""
@@ -207,7 +208,7 @@ class _RDKitCovertMixin(_RDKitPrepMixin):
             return None
         return [atom, parent, siblings[0], cousins[0]]
 
-    def _add_icoor(self, atoms: list[Chem.Atom]) -> None:
+    def _add_icoor(self, atoms: list[Chem.Atom], *, distance: float | None = None) -> None:
         # due to madness the same atom objects differ.
         self._undescribed.remove(
             [this for this in self._undescribed if atoms[0].GetIdx() == this.GetIdx()][0]
@@ -219,7 +220,7 @@ class _RDKitCovertMixin(_RDKitPrepMixin):
                 child=self._get_PDBInfo_atomname(atoms[0]),
                 phi=m.torsion,
                 theta=m.angle,
-                distance=m.distance,
+                distance=m.distance if distance is None else distance,
                 parent=self._get_PDBInfo_atomname(atoms[1]),
                 second_parent=self._get_PDBInfo_atomname(atoms[2]),
                 third_parent=self._get_PDBInfo_atomname(atoms[3]),
@@ -331,17 +332,50 @@ class _RDKitCovertMixin(_RDKitPrepMixin):
     def _parse_rotatables(self) -> None:
         """Bond-centric CHI generation with PROTON_CHI support.
 
-        Iterates mol bonds to find rotatable single bonds between non-ring,
-        non-dummy heavy atoms. For each, builds a 4-atom CHI quadruplet.
+        Walk amino acid side chains outward or scan non-ring ligand bonds. For each, builds a 4-atom CHI quadruplet.
         Polar H neighbours get an additional CHI + PROTON_CHI entry.
         For CHI a-b-c-d, Rosetta requires atom_base(c)==b in the ICOOR tree.
         """
         self.log.debug("Filling CHI")
         ring_idxs = self._collect_ring_atom_indices()
         icoor_parent = self._build_icoor_parent_map()
-        rotatable_bonds = self._find_rotatable_bonds(ring_idxs, icoor_parent)
-        for b_atom, c_atom in rotatable_bonds:
+        backbone = self._alpha_backbone()
+        if backbone:
+            self._sidechain_chis(*backbone, ring_idxs, icoor_parent)
+            return
+        for b_atom, c_atom in self._find_rotatable_bonds(ring_idxs, icoor_parent):
             self._emit_chi(b_atom, c_atom, ring_idxs, icoor_parent)
+
+    def _alpha_backbone(self) -> tuple[int, int, int] | None:
+        """Identify the N, CA and carbonyl carbon of a polymer or free amino acid."""
+        if self.is_aminoacid():
+            return (self.get_atom_by_name("N").GetIdx(), self.get_atom_by_name("CA").GetIdx(),
+                    self.get_atom_by_name("C").GetIdx())
+        query = Chem.MolFromSmarts("[N;H2,H3+]-[CX4]-C(=O)[OH,O-]")
+        matches = self.mol.GetSubstructMatches(query)
+        if len(matches) == 1:
+            n, ca, carbonyl, _, _ = matches[0]
+            return n, ca, carbonyl
+        return None
+
+    def _sidechain_chis(self, n: int, ca: int, carbonyl: int, ring_idxs: set[int],
+                        parents: dict[int, int]) -> None:
+        """Walk breadth first from CA, allowing rotation into a ring but never within it."""
+        visited = {n, ca, carbonyl}
+        queue = deque([(self.mol.GetAtomWithIdx(n), self.mol.GetAtomWithIdx(ca))])
+        while queue:
+            previous, center = queue.popleft()
+            for bond in center.GetBonds():
+                child = bond.GetOtherAtom(center)
+                idx = child.GetIdx()
+                if idx in visited or child.GetAtomicNum() < 2:
+                    continue
+                visited.add(idx)
+                queue.append((center, child))
+                if bond.IsInRing() or bond.GetBondType() != Chem.BondType.SINGLE:
+                    continue
+                if parents.get(idx) == center.GetIdx():
+                    self._emit_chi(center, child, ring_idxs, parents, previous)
 
     def _build_icoor_parent_map(self) -> dict[int, int]:
         """Build atom_idx → parent_idx map from ICOOR_INTERNAL entries.
@@ -377,8 +411,6 @@ class _RDKitCovertMixin(_RDKitPrepMixin):
                               ordered_set: set[int]) -> bool:
         """Return True if bond is a rotatable single bond between non-ring heavy atoms.
 
-        For amino acids, bonds where both atoms are backbone are excluded —
-        backbone torsions (e.g. N-CA-C-O) should never produce CHI entries.
         """
         if bond.GetBondType() != Chem.BondType.SINGLE:
             return False
@@ -390,12 +422,6 @@ class _RDKitCovertMixin(_RDKitPrepMixin):
             return False
         if not (ai in ordered_set and bi in ordered_set):
             return False
-        # ↓ reject backbone-only bonds for amino acids (e.g. N-CA, CA-C)
-        if self.is_aminoacid():
-            a_name = self._get_PDBInfo_atomname(a_atom).strip()
-            b_name = self._get_PDBInfo_atomname(b_atom).strip()
-            if a_name in self._BACKBONE_ATOMS and b_name in self._BACKBONE_ATOMS:
-                return False
         return True
 
     def _orient_bond_by_icoor(self, bond: Chem.Bond,
@@ -443,7 +469,8 @@ class _RDKitCovertMixin(_RDKitPrepMixin):
                    for n in c_atom.GetNeighbors())
 
     def _emit_chi(self, b_atom: Chem.Atom, c_atom: Chem.Atom,
-                  ring_idxs: set[int], icoor_parent: dict[int, int]) -> None:
+                  ring_idxs: set[int], icoor_parent: dict[int, int],
+                  previous: Chem.Atom | None = None) -> None:
         """Build CHI quadruplet a-b-c-d and append. Also emits PROTON_CHI if applicable.
 
         For atom d, prefer a child of c in the ICOOR tree (so atom_base(d)==c).
@@ -454,7 +481,7 @@ class _RDKitCovertMixin(_RDKitPrepMixin):
         # ↓ terminal methyl rotations (C→H only) are never meaningful CHIs
         if self._is_terminal_methyl(c_atom, b_atom.GetIdx()):
             return
-        a_atom = self._pick_flanking_atom(
+        a_atom = previous or self._pick_flanking_atom(
             b_atom, exclude={c_atom.GetIdx()}, ring_idxs=ring_idxs,
             prefer_heavy=True, icoor_parent=icoor_parent, want_child_of=None,
         )
