@@ -5,220 +5,182 @@ Create or modify Rosetta params files (topology files) from scratch, RDKit mols 
 [![https img shields io pypi pyversions rdkit to params logo python](https://img.shields.io/pypi/pyversions/rdkit--to--params?logo=python)](https://pypi.org/project/rdkit-to-params)
 [![https img shields io pypi v rdkit to params logo python](https://img.shields.io/pypi/v/rdkit--to--params?logo=python)](https://pypi.org/project/rdkit-to-params)
 [![https img shields io pypi dm rdkit to params logo python](https://img.shields.io/pypi/dm/rdkit_to_params?logo=python)](https://pypi.org/project/rdkit-to-params)
-[![https img shields io github license matteoferla rdkit_to_params logo github](https://img.shields.io/github/license/matteoferla/rdkit_to_params?logo=github)](https://github.com/matteoferla/rdkit_to_params/raw/master/LICENCE)
+[![https img shields io github license matteoferla rdkit_to_params logo github](https://img.shields.io/github/license/matteoferla/rdkit_to_params?logo=github)](https://github.com/matteoferla/rdkit_to_params/blob/main/LICENSE)
 [![https img shields io github last commit matteoferla rdkit_to_params logo github](https://img.shields.io/github/last-commit/matteoferla/rdkit_to_params?logo=github)](https://github.com/matteoferla/rdkit_to_params)
 [![https img shields io github commit activity m matteoferla rdkit_to_params logo github](https://img.shields.io/github/commit-activity/m/matteoferla/rdkit_to_params?logo=github)](https://github.com/matteoferla/rdkit_to_params)
 
-This package writes Rosetta 3 `.params` files. For tmol residue YAML, use
-[`tmol.ligand`](https://github.com/RosettaCommons/tmol/tree/master/tmol/ligand)
-to prepare a molecule with `prepare_ligand_from_smiles` and export it with `write_params_file`.
+## Choose the starting point
 
-## Installation
+Install with `uv add rdkit-to-params` or `pip install rdkit-to-params`. The package
+requires Python 3.10+ and installs RDKit. PyRosetta is optional for editing files.
 
-To install from pip type:
+| What you have | Start here | What you get |
+|---|---|---|
+| Existing Rosetta file | `Params.load("LIG.params")` | Editable entries, no RDKit molecule |
+| Params text in memory | `Params.loads(text)` | The same entries, ready for `p.dumps()` |
+| SMILES or a prepared RDKit molecule | `Params.from_smiles(smiles)` or `Params.from_mol(mol)` | Generated entries and `p.mol` |
+| Molecule requiring changes before generation | `Params.load_mol(mol)` or `Params.load_smiles(smiles)` | Prepared molecule. Call `p.convert_mol()` after editing |
+| PDB names and a SMILES template | `Params.from_smiles_w_pdbfile(path, smiles, name="LIG")` | Generated entries with mapped names |
 
-    pip install rdkit-to-params
+## Edit an existing params file
 
-To install the latest version (probably the same) from GitHub
+**Load the file, edit the entries, save a copy and reload it.** Regenerating
+from SMILES can replace curated charges, atom names, torsions and internal
+coordinates. Editing individual lines can leave references to the old atom.
 
-    pip install git+https://github.com/matteoferla/rdkit_to_params
-    
-RDKit and PyRosetta are optional module, but most of the useful functionality comes from the former.
-To install rdkit, `conda install -c conda-forge rdkit` or `apt-get` or `pip install rdkit-pypi`.
-To install PyRosetta you need to get a licence (free for academic use) and install it.
-One option for installation without visiting the Rosetta Commons site is:
+Run the blocks below in order. For the example, copy
+[the PHE fixture](https://github.com/matteoferla/rdkit_to_params/blob/main/tests/assets/official_PHE.params)
+to a working directory as `PHE.params`. This is a file-editing exercise.
+The output retains the PHE residue identity.
 
-    pip install pyrosetta_help; PYROSETTA_USERNAME='👾👾👾' PYROSETTA_PASSWORD='👾👾👾' install_pyrosetta
-
-## Rationale
-This is a fresh rewrite of ``mol_to_params.py``. For three reasons:
-
-* I cannot share my 2to3 port and modd  ed module-version of ``mol_to_params.py`` due to licence.
-* I want to modify `params` files and more as opposed to use a standalone script.
-* RDKit does not save ``mol2`` files, yet knows about atom names and Gasteiger-Massilli charges and more...
-
-It sounds mad, but did not actually take too long.
-
-## Website
-
-For a web app using this see [https://direvo.mutanalyst.com/params](https://direvo.mutanalyst.com/params).
-For the code running the website, see:
-
-* [templates](https://github.com/matteoferla/DirEvo_tools/tree/master/direvo/templates/params)
-* [views](https://github.com/matteoferla/DirEvo_tools/blob/master/direvo/views/params.py)
-
-
-## Roundtrip
-
-Native amino acid params files can be found in the Rosetta folder
-`rosetta/main/database/chemical/residue_type_sets/fa_standard/residue_types/l-caa`
-Let's do a roundtrip changing an atomname:
-
-    import pyrosetta
-    pyrosetta.init(extra_options='-mute all') # required for test
-    from rdkit_to_params import Params
-    
-    p = Params.load('PHE.params')
-    p.IO_STRING[0].name3 = 'PHX'
-    p.IO_STRING[0].name1 = 'Z'
-    p.AA = 'UNK'  #If it's not one of the twenty (plus extras), UNK!
-    del p.ROTAMER_AA[0]
-    p.rename_atom(' CB ', ' CX ') # this renames
-    p.dump('fake.params')
-    p.test().dump_pdb('test.pdb')
-    
-`p.test()` returns a pyrosetta pose. The static method `params_to_pose('something.params', name3)` accepts a params file
-    
-    import nglview
-    pose = Params.params_to_pose('some_topology_I_found.params', name3)
-    view = nglview.show_rosetta(pose)
-    view
-
-## From mol object
-### Requirements
-For the sake of sanity, `EmbedMolecule`, `Chem.AddHs(mol)` or any other operation is assumed to have been done beforehand.
-And that the user is going to do `Chem.MolToPDBFile(params.mol)` or `Chem.MolToPDBBlock(params.mol)` or use the bound methods of `Params`,
-`dump_pdb` and `dump_pdb_conf` (see below).
-
-The molecule should preferably be **not** Kekulised.
-3letter name of residue is either from the title row (``_Name``) if a 3letter word or from the PDBInfo or 'LIG'.
-
-Dummy atom (\*/R) is assumed to be a CONNECT —ligand only atm.
-
-Here is a conversion to an amino acid from a SMILES (quickest way):
-
-    import pyrosetta
-    pyrosetta.init(extra_options='-mute all')
-    from rdkit_to_params import Params
-    p = Params.from_smiles('*C(=O)C(Cc1ccccc1)[NH]*', #recognised as amino acid.
-            name='PHX', #optional.
-            atomnames={3: 'CZ'} #optional, rando atom name as see in previous edit
-            )
-    print(p.is_aminoacid()) # True
-    p.dump('fake.params')
-    p.test().dump_pdb('test.pdb')
-    Chem.MolToPDBFile(mol, 'ref.pdb')
-            
-Here is a conversion to a ligand the circuitous way, just for fun:
-
-    import pyrosetta
-    pyrosetta.init(extra_options='-mute all')
-    # note that pyrosetta needs to be started before rdkit.
-    from rdkit_to_params import Params
-    # make the molecule in RDKit or chemdraw or download it or whatever.
-    mol = Chem.MolFromSmiles('NC(C(=O)O)Cc1ccccc1')
-    mol = AllChem.AddHs(mol)
-    AllChem.EmbedMolecule(mol)
-    AllChem.MMFFOptimizeMolecule(mol)
-    # add names to the mol beforehand
-    Params.add_names(mol, names=['N', 'CA', 'C', 'O', 'OXT', 'CB'], name='PHZ')
-    # parameterise
-    p = Params.from_mol(mol, name='PHZ')
-    p.test().dump_pdb('test.pdb')
-    Chem.MolToPDBFile('ref.pdb')
- 
-The class method `add_names` is based upon atom index
-(which is derived from the SMILES or sdf/mol file unless atoms have been replaced).
-The instance method `rename_by_substructure` accepts a substructure and a list of atom names in the order they are in the substructure.
-    
-Note that conformer generation is not fully automatic and is not done by default.
-
-    # make your conformers as you desire
-    AllChem.EmbedMultipleConfs(mol, numConfs=10) # or whatever you choose. This is a somewhat important decision.
-    AllChem.AlignMolConformers(mol) # I do not know if the conformers need to be aligned for Rosetta
-    # params time!
-    p = Params.from_mol(mol, name='LIG') 
-    p.dump_pdb_conf('LIG_conf.pdb')
-    p.PDB_ROTAMERS.append('LIG_conf.pdb')
-    p.dump('my_params.params')
-    
-Note `dump_pdb` and `dump_pdb_conf` will save the molecule(s) without the dummy atoms, to stop this add `stripped=False`.
-
-## From SMILES string
-The above is actually a bit convoluted for example purposes as `Params.from_smiles`, accepts a SMILES string.
-
-## From SMILES string and PDB for names    
-In some cases one has a PDB file with a ligand that needs parameterising.
-Assuming one has also the smiles of the ligand (PubChem has an super easy search), one can do
+### Inspect and rename an atom
 
 ```python
-p = Params.from_smiles_w_pdbfile(pdb_file, smiles, 'XXX') # the name has to match.
-```
-    
-The smiles does not need to match full. It can contain more atoms or even one`*` (CONNECT).
-The smiles gets parameterised. So be suse to add correct charges properly —hydrogens are added.
-It could be used for scaffold hopping, but if position matters so much,
-you may be interested in [Fragmenstein](https://github.com/matteoferla/Fragmenstein).
-
-For more see [autogenerated documentation](sphinx-documentation.md). Sphinx with markdown cannot deal with typehinting,
-so checking the code might be clearer.
-
-## Rename
-
-A key part is the atom names ——this can happen at . The following renaming methods are present:
-
-* `p.rename(???)`: "overloaded" method that directs to the others
-* `p.rename_from_str('XX,YY,ZZ')` or `p.rename_from_str('0:XX,3:YY')`
-* `p.rename_from_list(['XX','YY', 'ZZ'])`
-* `p.rename_from_dict({0:'XX',3:'YY'})`
-* `p.rename_from_template(Chem.Mol)`
-* `p.rename_by_substructure(Chem.Mol, ['XX','YY', 'ZZ'])` where the list is the atom idx in substructure
-
-Note, ``retype_by_name`` does not have all these options (only atomname -> Rosetta atomtype).
-
-The class method ``add_names`` simply uses these, but returns a mol
-
-### DIY
-
-If you have two mol objects from whatever routes, the basic operation is:
-
-```python
-p = Params.load_mol(mol, generic=False, name='LIG')
-p.rename_from_template(template) # or whatever middle step
-
-p.convert_mol()
-```
-
-
-Note that `convert_mol` should be called once and is already called in the two `from_XXX` classmethods.
-
-```python
-p = Params.from_mol(...)
-p.convert_mol() # No!!!
-p.mol # is the mol...
-p2 = Params.load_mol(p.mol)
-p2.convert_mol() # Yes
-```
-
-## Partial charges
-
-The partial charges in the `rdkit.Chem.Atom property` to use can be set via `pcharge_prop_name` argument in `from_mol` and `load_mol`
-among others.
-By default it is `'_GasteigerCharge'`, which is the Gasteiger-Marsili charge assigned by RDKit.
-Custom partial charges need to be assigned to the atoms beforehand, for example:
-
-```python
-import psi4
-from rdkit import Chem
 from rdkit_to_params import Params
 
-mol: Chem.Mol = ...  # your molecule
-pcharge_prop_name: str = 'ESPCharge'  # custom property name for partial charges
-mol_string = f"{Chem.GetFormalCharge(mol)} 1\n" + "\n".join(Chem.MolToXYZBlock(mol).split('\n')[2:])  # charge, multiplicity, then coords
-psi4_mol = psi4.geometry(mol_string)
-psi4.set_options({
-    'basis': '6-31G*',
-    'scf_type': 'df'
-})
-energy, wfn = psi4.energy('B3LYP', return_wfn=True)
-psi4.set_options({'CUBEPROP_TASKS': ['ESP']})
-psi4.cubeprop(wfn)
-charges: list[float] = wfn.atomic_point_charges().np.tolist()
-for i, atom in enumerate(mol.GetAtoms()):
-    atom.SetDoubleProp(pcharge_prop_name, charges[i])
-    
-p = Params.from_mol(mol, pcharge_prop_name=pcharge_prop_name, name='LIG')
+p = Params.load("PHE.params")
+print([(a.name.strip(), a.rtype, a.partial) for a in p.ATOM])
+print(p.CHI)
+p.rename_atom("CB", "CX")
+assert p.CHI[0].third.strip() == "CX"
+assert p.CHI[1].second.strip() == "CX"
 ```
+
+Use `rename_atom` so the library updates linked records including bonds,
+torsions and ICOOR references. Assigning `atom.name` alone misses those
+references. Choose a unique name of up to four characters. Use a temporary
+unused name for swaps. External PDBs, rotamer files and constraints need
+their own updates.
+
+### Edit partial charges by atom name
+
+This example transfers 0.01 charge units between two atoms to demonstrate
+the API. Use validated values for real calculations.
+
+```python
+from math import fsum, isclose
+
+atoms = {a.name.strip(): a for a in p.ATOM}
+assert len(atoms) == len(p.ATOM)
+total = fsum(a.partial for a in p.ATOM)
+atoms["CX"].partial += 0.01
+atoms["CG"].partial -= 0.01
+```
+
+The optional second ATOM charge is `atom.alternate_partial`. Per-atom formal
+charges live in `p.CHARGE` and the whole-residue integer in
+`p.NET_FORMAL_CHARGE`. Changing a partial charge does not update either.
+When transferring charges between structures, verify the correspondence
+using the molecular graph. Atom names alone can be misleading.
+
+### Change one internal distance
+
+Select the entry by its child atom. Here the example sets the CG–CX
+distance to 1.500 Å. Check the parent first so that a different rooting
+cannot silently redirect the edit. The reference atoms remain unchanged.
+
+```python
+cg, = (ic for ic in p.ICOOR_INTERNAL if ic.child.strip() == "CG")
+assert cg.parent.strip() == "CX"
+cg.distance = 1.500
+```
+
+### Save and verify
+
+```python
+p.dump("edited.params")
+check = Params.load("edited.params")
+saved_cg, = (ic for ic in check.ICOOR_INTERNAL if ic.child.strip() == "CG")
+assert saved_cg.parent.strip() == "CX" and saved_cg.distance == cg.distance
+assert isclose(fsum(a.partial for a in check.ATOM), total, abs_tol=1e-10)
+assert {a.name.strip(): a.partial for a in check.ATOM} == {
+    name: atom.partial for name, atom in atoms.items()
+}
+assert check.CHI[0].third.strip() == "CX"
+```
+
+For in-memory work use `check = Params.loads(p.dumps())`. Serialisation can
+change whitespace, record order and comment placement. The default reader
+warns about unrecognised headers and stores them in `p.OTHERS`. Use
+`skip_unknown=False` to raise instead. Review opaque records separately
+because their internal atom references cannot be updated automatically.
+
+### Find the right entry
+
+| Task | API |
+|---|---|
+| Inspect available headers | `p.fields` |
+| Get a padded name for a reference | `p.get_correct_atomname("CX")` |
+| Change the three-letter residue name | `p.NAME = "PHX"` also updates `p.IO_STRING[0].name3` |
+| Read bond endpoints and order | `bond.first`, `bond.second`, `bond.order` in `p.BOND` |
+| Inspect connections | `c.atom_name` and `c.connect_name` in `p.CONNECT`, including LOWER and UPPER |
+| Inspect internal coordinates | `ic.child`, `ic.parent`, `ic.second_parent`, `ic.third_parent`, `ic.distance`, `ic.phi`, `ic.theta` in `p.ICOOR_INTERNAL` |
+| Inspect dihedrals | `chi.index`, `chi.first`, `chi.second`, `chi.third`, `chi.fourth` in `p.CHI` |
+| Add a residue property | `p.PROPERTIES.append("HYDROPHOBIC")` |
+| Remove an optional singleton when present | `del p.ROTAMER_AA[0]` |
+
+Python collection indices start at zero. Rosetta CHI numbers start at one.
+After changing CHI order check `PROTON_CHI` and rotamer references. Changing
+`NBR_ATOM` alone does not reroot the ICOOR tree.
+
+## Generate a new residue
+
+```python
+from rdkit_to_params import Params
+
+p = Params.from_smiles("CCO", name="ETH")
+p.dump("ETH.params")
+p.dump_pdb("ETH.pdb")
+```
+
+For an existing RDKit molecule, supply explicit hydrogens and the intended
+protonation state. Use `Params.from_mol(mol, name="LIG")` to convert it in
+one step. To transfer names from another molecule before generating entries,
+use the staged route with your RDKit molecules `mol` and `template`.
+
+```python
+p = Params.load_mol(mol, name="LIG")
+p.rename_from_template(template)
+p.convert_mol()
+p.dump("LIG.params")
+```
+
+For index-based naming use `p.rename_from_dict({0: "C1", 1: "C2"})` on the
+prepared molecule. For a matched substructure use
+`p.rename_by_substructure(query, names)` with names in query order.
+The `from_*` methods already call `convert_mol()`. Calling it again rebuilds
+entries and can discard direct edits.
+
+For conformers, generate and align the conformations first. Use
+`p.dump_pdb_conf("LIG_conf.pdb")` and `p.PDB_ROTAMERS.append("LIG_conf.pdb")`
+before saving. PDB exports omit dummy atoms by default.
+
+### Supply charges before conversion
+
+Use `p.set_partial_charges_from_list(charges)` on a prepared molecule before
+`p.convert_mol()`. The list follows RDKit atom order, including hydrogens and
+connection dummies. The setter updates molecule properties. It does not
+rewrite already generated ATOM entries.
+
+Alternatively, when every atom already has a numeric RDKit property such as
+`ESPCharge`, use `Params.from_mol(mol, name="LIG", pcharge_prop_name="ESPCharge")`.
+Verify the exported charges against the source.
+
+## Rosetta and tmol
+
+This package reads and writes Rosetta `.params`. Current tmol uses YAML
+`.tmol` files. For a **new** molecule use
+[tmol.ligand](https://github.com/RosettaCommons/tmol/tree/master/tmol/ligand)
+with `prepare_ligand_from_smiles` and `write_params_file`. This generates a
+new parameterisation. It does not import an existing Rosetta file.
+Version 1.3.10 has no direct tmol exporter. See the
+[conversion proposal](https://github.com/matteoferla/rdkit_to_params/blob/main/docs/tmol-bridge.md) for planned support.
+
+## More resources
+
+- [API reference](https://rdkit-to-params.readthedocs.io/en/latest/rdkit_to_params.html)
+- [Agent instructions](https://github.com/matteoferla/rdkit_to_params/blob/main/AGENTS.md)
+- [Web interface](https://direvo.mutanalyst.com/params)
 
 ## Constraints
 
@@ -234,8 +196,8 @@ c.dump('con.con')
 # individual strings can be accessed
 c.atom_pair_constraint
 c.angle_constraint
-c.dihedral_constaint
-c.custom_constaint # if you want to add your own before `str`, `.dumps`, `.dump`.
+c.dihedral_constraint
+c.custom_constraint # if you want to add your own before `str`, `.dumps`, `.dump`.
 ```
 
 Do note that to make covalent links work in Rosetta, NGL and a few other places you need a LINK record, here is a f-string
@@ -248,12 +210,16 @@ This is not to be confused with CCP4 REFMAC's `LINKR`, which are however easy to
 Alternatively, you can add it after importing the pose, _cf._ `pose.residue(lig_pos).connect_map`.
 
 ## Bond order
-It is worth mentioning that the bond order specified in the topology file in the `BOND_ORDER` lines is mostly ignored 
-and the bond order is derived from the rosetta types that get assigned. 
-To extract and correct a ligand, consider the following
+Rosetta `BOND` and `BOND_TYPE` records both appear in `params.BOND`.
+A PDB export may lose bond orders. Given a PyRosetta `pose` and the
+corresponding molecule-backed `params`, use the RDKit molecule as a template.
 
     
 ```python
+import pyrosetta
+from rdkit import Chem
+from rdkit.Chem import AllChem
+
 # pose to string
 buffer = pyrosetta.rosetta.std.stringbuf()
 pose.dump_pdb(pyrosetta.rosetta.std.ostream(buffer))
@@ -263,7 +229,7 @@ mol = Chem.MolFromPDBBlock(pdbblock, proximityBonding=False, removeHs=False)
 ligand = Chem.SplitMolByPDBResidues(mol, whiteList=[params.NAME])[params.NAME]
 # fix bond order
 template = AllChem.DeleteSubstructs(params.mol, Chem.MolFromSmiles('*'))
-AllChem.AssignBondOrdersFromTemplate(template, ligand)
+ligand = AllChem.AssignBondOrdersFromTemplate(template, ligand)
 ```
 
 ## Amino acids
@@ -283,6 +249,7 @@ import nglview as nv
 from rdkit_to_params import Params
 import pyrosetta
 
+pyrosetta.init()
 # make params
 p = Params.from_smiles('CCCCC(N*)C(*)=O', name='NLE')
 p.PROPERTIES.append('ALIPHATIC')
@@ -324,15 +291,6 @@ If Gemmi is installed the function `chemcomp_to_mol` in `rdkit_to_params.mol_fro
 can be used to download and convert a chemical component to an RDKit mol.
 Note that not all PDB chemical components definitions are perfect and some manual fixing may be required.
 
-## Optionals
-Installing RDKit with conda is easy (`conda install rdkit`).
-With apt-get likewise (`sudo apt-get install python3-rdkit  librdkit1 rdkit-data`).
-With brew idem (`brew install rdkit --with-python3`).
-But there is always a system where one needs to compile it from source, which is a pain. Hence why it is optional.
-For example, I have never tried installing it on a Windows.
-
-Pyrosetta is optional because it has a non-standard installation.
-
 ## Terminal caps
 
 To make a cap, there is a quick way:
@@ -354,33 +312,17 @@ Do note:
 * `mainchain_atoms` will change Rosetta atom-types only if the name matches
 * The code accepts only cases with 3 or more atoms (so a `*=O` cap is a no go and requires virtual atoms added manually)
     
-## Caveat: I do not know many things!
+## Geometry and sampling
 
-### Chemical
-I suspect I am doing stuff weirdly and I am meant to create ligands via ``pyrosetta.rosetta.core.chemical`` and not via params files... 
-If this is so let me know. I don't mind knowing I made a mistake!
-
-Edit: it is indeed possible, but it is far from trivial/sane. The class
-`pyrosetta.rosetta.core.chemical.MutableResidueType` can be operated upon by various
-other classes such as `pyrosetta.rosetta.core.chemical.SetAtomicCharge`.
-A mutable residue type can be converted to a regular residue type via `.make()`.
-
-### Generic
-I like this generic atom type business, but I am not sure how to use them in RL.
-``from_mol(mol, generic=True)`` will make generic atom types.
-I made several guesses with the classic atom types and I am sure many things are wrong...
-
-### Rings and cis-trans
-* `CUT_BOND` is implemented, but I am not sure it does anything. `CHI` entries cannot work across a cut bond,
-even when undeclared, so is likely redudant.
-* `ADD_RING` is not implemented in the `from_mol` conversion as I think it's an old command.
-* Does a cis-trans tautomer bond (say `C(=O)-C=O`) gets a `CHI` entry? I am assuming no, but not sure.
+For generic atom types use `Params.from_mol(mol, generic=True)`. Check that
+the target residue type set recognises the assigned types. For non-aromatic
+rings, verify scoring as well as loading. Some ring sizes have no corresponding
+Rosetta conformer set. See [issue 17](https://github.com/matteoferla/rdkit_to_params/issues/17).
 
 ### ICOOR atom tree
 
 Rosetta represents each residue's geometry as an **internal-coordinate tree** (ICOOR).
-Every atom has exactly one parent; the tree is rooted at the first heavy atom.
-Each ICOOR line declares one atom via four reference atoms:
+Each ICOOR entry places a child using three reference atoms.
 
 ```
 ICOOR_INTERNAL  <child>  <phi>  <theta>  <distance>  <parent>  <angle_ref>  <torsion_ref>
@@ -397,7 +339,7 @@ The first three lines are special (bootstrap):
 2. First neighbour: placed relative to root
 3. Second neighbour: completes the initial coordinate frame
 
-For **amino acids** the root is always N, giving a fixed bootstrap:
+For generated alpha amino acids the initial frame is N, CA and C. Polymer connections extend this to:
 N → CA → C → UPPER → O → LOWER.
 
 For **ligands** the code searches for a valid heavy-atom triplet (root, parent, grandparent)
@@ -412,7 +354,9 @@ then (if only one sibling) a described cousin. This guarantees the tree grows ou
 Rosetta requires that `atom_base(c) == b` in the ICOOR tree — i.e. atom c's tree-parent
 must be atom b. Likewise `atom_base(d) == c` is preferred.
 
-The generation is **bond-centric**: iterate all mol bonds, keep those that are single bonds
+For alpha amino acids the generator walks outwards from CA, skips backbone bonds
+and allows rotation into a ring while excluding bonds within the ring.
+For other ligands the search is **bond-centric**: iterate all mol bonds, keep those that are single bonds
 between non-ring, non-dummy heavy atoms, then orient each bond `(b, c)` so that
 `icoor_parent[c] == b`. Flanking atoms `a` and `d` are chosen preferring ICOOR children
 and non-ring atoms. Bonds where neither orientation satisfies the constraint are skipped.
@@ -430,21 +374,6 @@ in H (e.g. SER: `CA CB OG HG`) or one ending at the polar atom itself (e.g. LYS:
 | O-H / S-H | 18 × 20° | EXTRA 0 |
 | N-H (1–2 H) | 0°, 180° | EXTRA 1 20 |
 | N-H₃⁺ (≥3 H) | 60°, −60°, 180°, 0°, 120°, −120° | EXTRA 1 20 |
-
-### Notes
-
-There are some other things to pay attention to:
-
-* Atom names are 4-letters. It is always safer to add the spaces yourself if assigning them.
-
-## To Do
-
-The `from_mol` class method recognises `*[NH]CC(~O)*` and assigns it as a backbone properly.
-However, `Chem.MolFromSmiles('*[NH]CC(~O)*')` cannot be embedded, so is a bit of a horrible one for users to use.
-Throughout the code, dummy atoms (\*/R) are changed to carbons or chlorines and then changed back.
-Cystathionine and similar twinned amino acids are the problem as I cannot simply make an amino acid backbone be recognised,
-however if protonated as is the case `[NH1]C[CH0](=O)`.
-Maybe the `CC(=O)NCC(=O)NC` option may be a better choice after all.
 
 ## Footnote
 

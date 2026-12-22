@@ -56,13 +56,13 @@ def neutralise(*args, **kwargs):
 
 class DummyMasker:
     """
-    A context manager that allows operations on a mol containing dummy atoms (R/*) that
+    A context manager that allows operations on a mol containing dummy atoms (``*``) that
     otherwise would raise an RDKit error.
     It simply masks and unmasks the dummy atoms.
 
     >>> mol = Chem.MolFromSmiles('*CCC(C)C')
     >>> with DummyMasker(mol):
-    >>>     AllChem.EmbedMolecule(mol)
+    ...     AllChem.EmbedMolecule(mol)
 
     The input options for dummy maker are ``mol`` (Chem.Mol),
     ``placekeeper_zahl`` (Z for atomic number),
@@ -71,7 +71,7 @@ class DummyMasker:
 
     A tricker case is when explicit hydrogens are added to the masked molecule,
     in which case the unmasking needs to be done with the static methods
-     ``make_masked_with_extra_protons`` and ``unmask_without_proton``.
+    ``make_masked_with_extra_protons`` and ``unmask_without_proton``.
     """
 
     def __init__(self, mol: Chem.Mol, placekeeper_zahl: int = 6, blank_Gasteiger: bool = True):
