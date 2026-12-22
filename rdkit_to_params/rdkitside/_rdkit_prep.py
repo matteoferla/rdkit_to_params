@@ -268,7 +268,7 @@ class _RDKitPrepMixin(_RDKitRenameMixin):
                 changed.append(atom.GetIdx())
         AllChem.EmbedMolecule(mol)  # type: ignore[attr-defined]
         AllChem.MMFFOptimizeMolecule(mol)  # type: ignore[attr-defined]
-        AllChem.ComputeGasteigerCharges(mol)  # type: ignore[attr-defined]
+        # ↓ load_mol computes and sanitises charges after the dummy atoms are restored.
         for atomIdx in changed:
             mol.GetAtomWithIdx(atomIdx).SetAtomicNum(0)
         # operate upon!

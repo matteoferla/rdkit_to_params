@@ -15,7 +15,7 @@ import numpy as np
 from rdkit import Chem
 from rdkit.Chem import AllChem
 
-from rdkit_to_params.entries import Entries
+from rdkit_to_params.entries import Entries, NET_FORMAL_CHARGEEntry
 from rdkit_to_params.rdkitside._rdkit_prep import _RDKitPrepMixin
 from rdkit_to_params.rdkitside.utilities import DummyMasker
 
@@ -52,14 +52,23 @@ class _RDKitCovertMixin(_RDKitPrepMixin):
     # ↓ backbone atoms that should never appear in CHI entries for amino acids
     _BACKBONE_ATOMS = frozenset({"N", "CA", "C", "O", "H", "HA", "UPPER", "LOWER", "OXT"})
 
+    _generated_net_entry: NET_FORMAL_CHARGEEntry | None = None
+    _generated_net_value: int | None = None
+
     def convert_mol(self, pcharge_prop_name: str = "_GasteigerCharge") -> None:
         """Convert the RDKit mol into Rosetta params entries."""
         self._ensure_conformer()
         title = self._resolve_name()
         self.log.debug(f"{title} is being converted (`.convert_mol`)")
         self._handle_fragments(title)
-        if not self.NET_FORMAL_CHARGE:
-            self.NET_FORMAL_CHARGE.append(self._get_net_formal_charge(self.mol))
+        # ↓ Preserve both replacement entries and in-place edits to the generated value.
+        current = self.NET_FORMAL_CHARGE[0] if self.NET_FORMAL_CHARGE else None
+        if current is None or (
+            current.charge == self._generated_net_value and current is self._generated_net_entry
+        ):
+            self._generated_net_value = self._get_net_formal_charge(self.mol)
+            self.NET_FORMAL_CHARGE.append(self._generated_net_value)
+            self._generated_net_entry = self.NET_FORMAL_CHARGE[0]
         self.comments.append(Chem.MolToSmiles(self.mol))
         if len(self.TYPE) == 0:
             self.TYPE.append("LIGAND")
@@ -952,11 +961,11 @@ class _RDKitCovertMixin(_RDKitPrepMixin):
         self.mol = mol.GetMol()
         self._undescribed = deque(self.mol.GetAtoms())
         self.ordered_atoms = []
-        atoms = mol.GetAtoms()
+        atoms = list(mol.GetAtoms())
         self._add_icoor([atoms[0], atoms[0], atoms[1], atoms[2]])
         self._add_icoor([atoms[1], atoms[0], atoms[1], atoms[2]])
         self._add_icoor([atoms[2], atoms[1], atoms[0], atoms[2]])
-        self.ordered_atoms = self.mol.GetAtoms()
+        self.ordered_atoms = list(self.mol.GetAtoms())
         # no idea why but the atoms in ordered_atoms get altered and this segfaults
         # calling any getter results in a segfault
 
