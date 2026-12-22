@@ -109,3 +109,16 @@ class TestNetFormalChargeEmission:
         assert len(params.NET_FORMAL_CHARGE) == 1
         assert params.NET_FORMAL_CHARGE[0].charge == -3
         assert params.to_pose().residue(1).type().net_formal_charge() == -3
+
+    def test_reconversion_refreshes_generated_charge(self) -> None:
+        p = Params.from_smiles("CCO")
+        p.mol.GetAtomWithIdx(2).SetFormalCharge(-1)
+        p.convert_mol()
+        assert p.NET_FORMAL_CHARGE[0].charge == -1
+        p.NET_FORMAL_CHARGE.append(3)
+        p.convert_mol()
+        assert p.NET_FORMAL_CHARGE[0].charge == 3
+
+    def test_smiles_connection_charge(self) -> None:
+        p = Params.from_smiles("*CCO")
+        assert p.mol.GetAtomWithIdx(0).GetDoubleProp("_GasteigerCharge") == 0

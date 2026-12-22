@@ -117,3 +117,7 @@ class TestResidueRegressions:
             before = tuple(pose.residue(2).xyz("CD1"))
             pose.set_chi(i, 2, pose.chi(i, 2) + 30)
             assert tuple(pose.residue(2).xyz("CD1")) != pytest.approx(before)
+
+    def test_empty_comment(self) -> None:
+        p = Params.from_smiles("CCO")
+        assert len(Params.loads("#\n" + p.dumps()).ATOM) == len(p.ATOM)

@@ -46,7 +46,8 @@ class _ParamsIoMixin(_ParamsInitMixin):
                 # empty comment line
                 return
             header, body = match.groups()
-            self.comments.append(body)
+            if body.strip():
+                self.comments.append(body)
         elif re.match("[A-Z]", sline):
             match = re.match(r"([_\w]+) (.*)", sline)
             assert match is not None, f"Could not parse line: {sline}"

@@ -15,7 +15,7 @@ import numpy as np
 from rdkit import Chem
 from rdkit.Chem import AllChem
 
-from rdkit_to_params.entries import Entries
+from rdkit_to_params.entries import Entries, NET_FORMAL_CHARGEEntry
 from rdkit_to_params.rdkitside._rdkit_prep import _RDKitPrepMixin
 from rdkit_to_params.rdkitside.utilities import DummyMasker
 
@@ -50,14 +50,23 @@ class _RDKitCovertMixin(_RDKitPrepMixin):
         "RAMA_PREPRO_FILENAME", "RAMA_PREPRO_RESNAME",
     })
 
+    _generated_net_entry: NET_FORMAL_CHARGEEntry | None = None
+    _generated_net_value: int | None = None
+
     def convert_mol(self, pcharge_prop_name: str = "_GasteigerCharge") -> None:
         """Convert the RDKit mol into Rosetta params entries."""
         self._ensure_conformer()
         title = self._resolve_name()
         self.log.debug(f"{title} is being converted (`.convert_mol`)")
         self._handle_fragments(title)
-        if not self.NET_FORMAL_CHARGE:
-            self.NET_FORMAL_CHARGE.append(self._get_net_formal_charge(self.mol))
+        # ↓ Preserve both replacement entries and in-place edits to the generated value.
+        current = self.NET_FORMAL_CHARGE[0] if self.NET_FORMAL_CHARGE else None
+        if current is None or (
+            current.charge == self._generated_net_value and current is self._generated_net_entry
+        ):
+            self._generated_net_value = self._get_net_formal_charge(self.mol)
+            self.NET_FORMAL_CHARGE.append(self._generated_net_value)
+            self._generated_net_entry = self.NET_FORMAL_CHARGE[0]
         self.comments.append(Chem.MolToSmiles(self.mol))
         if len(self.TYPE) == 0:
             self.TYPE.append("LIGAND")
