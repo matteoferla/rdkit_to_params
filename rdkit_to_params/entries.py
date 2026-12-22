@@ -686,7 +686,7 @@ class CHARGEEntry:
         #   atom names produce multi-space gaps after the bare ``__str__``
         #   join). Sign is one of ``+/-`` (or none); charge digits are
         #   one-or-more so multi-digit charges (e.g. ``-12``) parse too.
-        rex = re.match(r"(?P<atom>\S+)\s+FORMAL\s+(?P<charge>[+-]?\d+)", text.rstrip())
+        rex = re.fullmatch(r"(?P<atom>\S+)\s+FORMAL\s+(?P<charge>[+-]?\d+)", text.strip())
         if rex is None:
             raise ValueError(f'CHARGE entry "{text}" is not formatted correctly')
         data = rex.groupdict()

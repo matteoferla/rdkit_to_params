@@ -648,3 +648,11 @@ class TestOHIRoundtrip:
 
 
 # Run with: pytest tests/test_internals.py -v
+
+class TestLegacyFormalCharge:
+    def test_raw_padding(self) -> None:
+        assert CHARGEEntry.from_str(" OA  FORMAL -1").charge == "-1"
+
+    def test_trailing_text(self) -> None:
+        with pytest.raises(ValueError):
+            CHARGEEntry.from_str("OA FORMAL -12abc")
