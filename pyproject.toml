@@ -29,6 +29,7 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
+tmol = ["tmol==1.1.0; python_version >= '3.12'"]
 extra = ["gemmi", "pandas"]
 test = ["pytest>=6.0", "nox", "ruff", "mypy", "radon"]
 

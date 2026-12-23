@@ -166,15 +166,33 @@ Alternatively, when every atom already has a numeric RDKit property such as
 `ESPCharge`, use `Params.from_mol(mol, name="LIG", pcharge_prop_name="ESPCharge")`.
 Verify the exported charges against the source.
 
-## Rosetta and tmol
+## Export a standalone ligand to tmol
 
-This package reads and writes Rosetta `.params`. Current tmol uses YAML
-`.tmol` files. For a **new** molecule use
-[tmol.ligand](https://github.com/RosettaCommons/tmol/tree/master/tmol/ligand)
-with `prepare_ligand_from_smiles` and `write_params_file`. This generates a
-new parameterisation. It does not import an existing Rosetta file.
-Version 1.3.10 has no direct tmol exporter. See the
-[conversion proposal](https://github.com/matteoferla/rdkit_to_params/blob/main/docs/tmol-bridge.md) for planned support.
+This experimental feature is available in the development checkout. On Python
+3.12 or newer, install with `uv pip install '.[tmol]'`. The base package does
+not import tmol. For new molecules that only need tmol parameters, see
+[tmol.ligand](https://github.com/RosettaCommons/tmol/tree/master/tmol/ligand).
+
+```python
+from rdkit_to_params import Params
+from tmol.ligand import load_params_file
+
+original = Params.from_smiles("CCO", name="ZXQ")
+source = Params.loads(original.dumps())
+source.dump_tmol("ZXQ.tmol", reference_mol=original.mol)
+prepared, = load_params_file("ZXQ.tmol")
+assert prepared.partial_charges == {a.name.strip(): a.partial for a in source.ATOM}
+```
+
+For a file, use `source = Params.load("LIG.params")` and supply the matching
+named RDKit molecule with explicit hydrogens and a 3D conformer. A molecule-backed
+object can use `original.to_tmol()` directly for an in-memory preparation.
+Keep the reference and params atom names synchronised.
+
+The exporter takes charges, ICOORs and CHIs from the Rosetta entries. tmol
+generates its own atom types and Cartesian bonded parameters. Polymer and
+covalent connections are unsupported. See the
+[conversion limits and roadmap](https://github.com/matteoferla/rdkit_to_params/blob/main/docs/tmol-bridge.md).
 
 ## More resources
 

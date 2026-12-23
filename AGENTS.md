@@ -10,3 +10,8 @@ Read the tested workflow in [README.md](README.md#edit-an-existing-params-file) 
 - Write a separate output, reload it and compare the intended change and preserved data. Check names, charge values, bonds, connections, ICOOR parents and CHI references as applicable. A successful parse alone does not establish Rosetta scoring compatibility.
 
 For new user-facing operations, document a runnable example and test it. State which data are preserved, regenerated or unsupported, especially for format conversion.
+
+For standalone tmol export, use `p.to_tmol()` or `p.dump_tmol("LIG.tmol")`
+with the optional tmol dependency. A parsed file requires `reference_mol=`.
+Check [conversion limits](docs/tmol-bridge.md) before exporting. Avoid
+handwritten YAML and never rebuild a curated ligand from SMILES as a fallback.

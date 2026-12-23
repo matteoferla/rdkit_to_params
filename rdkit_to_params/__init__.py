@@ -9,7 +9,12 @@ from __future__ import annotations
 import logging
 import os
 import re
+from pathlib import Path
+from typing import TYPE_CHECKING
 from warnings import warn
+
+if TYPE_CHECKING:
+    from tmol.ligand._registry import LigandPreparation
 
 #################### base classes ######################################################################################
 from rdkit_to_params._io_mixin import _ParamsIoMixin  # in turn inherits _ParamsInitMixin
@@ -151,6 +156,20 @@ class Params(_ParamsIoMixin, _RDKitMixin, _PoserMixin):  # type: ignore[misc]
             return float(self.NBR_RADIUS[0].body)
         else:
             return float("nan")
+
+    def to_tmol(self, *, reference_mol: Chem.Mol | None = None) -> LigandPreparation:
+        """Prepare a standalone ligand using a named, explicit-H RDKit conformer."""
+        from rdkit_to_params._tmol import prepare
+
+        return prepare(self, reference_mol if reference_mol is not None else self.mol)
+
+    def dump_tmol(self, path: str | Path, *, reference_mol: Chem.Mol | None = None) -> None:
+        """Write a native tmol file after checking the ligand and its reference."""
+        if Path(path).suffix.lower() != ".tmol":
+            raise ValueError("Choose a .tmol output file to protect the Rosetta input")
+        from rdkit_to_params._tmol import write_params_file
+
+        write_params_file(self.to_tmol(reference_mol=reference_mol), Path(path))
 
     def is_aminoacid(self):
         if len(self.TYPE) == 0:
