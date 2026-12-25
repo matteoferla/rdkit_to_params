@@ -16,7 +16,19 @@ biotite = import_module("biotite.interface.rdkit")
 
 
 class TestTmol:
-    @pytest.mark.parametrize("smiles", ["CCO", "CC(=O)[O-]", "Cc1ccccc1", "CC[NH3+]"])
+    @pytest.mark.parametrize(
+        "smiles",
+        [
+            "CCO",
+            "CC(=O)[O-]",
+            "Cc1ccccc1",
+            "CC[NH3+]",
+            "C[C@H](O)CC",
+            "C[C@@H](O)CC",
+            "CCCl",
+            "C1CCC1",
+        ],
+    )
     def test_roundtrip(self, smiles: str, tmp_path: Path) -> None:
         original = Params.from_smiles(smiles, name="ZXQ")
         source = Params.loads(original.dumps())
@@ -59,10 +71,6 @@ class TestTmol:
         with pytest.raises(ValueError, match="reference_mol"):
             Params.loads(Params.from_smiles("CCO").dumps()).to_tmol()
 
-    def test_rejects_polymer(self) -> None:
-        with pytest.raises(ValueError, match="standalone"):
-            Params.from_smiles("*N[C@@H](C)C(=O)*").to_tmol()
-
     def test_mismatch(self, tmp_path: Path) -> None:
         p = Params.from_smiles("CCO")
         p.BOND[0].order = 2
@@ -71,7 +79,19 @@ class TestTmol:
             p.dump_tmol(path)
         assert not path.exists()
 
-    @pytest.mark.parametrize("smiles", ["CCO", "CC(=O)[O-]", "Cc1ccccc1", "CC[NH3+]"])
+    @pytest.mark.parametrize(
+        "smiles",
+        [
+            "CCO",
+            "CC(=O)[O-]",
+            "Cc1ccccc1",
+            "CC[NH3+]",
+            "C[C@H](O)CC",
+            "C[C@@H](O)CC",
+            "CCCl",
+            "C1CCC1",
+        ],
+    )
     def test_scoring(self, smiles: str, tmp_path: Path) -> None:
         p = Params.from_smiles(smiles, name="ZXQ")
         path = tmp_path / "test.tmol"
@@ -143,3 +163,101 @@ class TestTmol:
         monkeypatch.chdir(tmp_path)
         exec(compile(example, "README.md", "exec"), {})
         assert (tmp_path / "ZXQ.tmol").is_file()
+
+    @pytest.mark.parametrize("stereo", ["@", "@@"])
+    def test_peptide(self, stereo: str, tmp_path: Path) -> None:
+        p = Params.from_smiles(f"*N[C{stereo}H](CC)C(=O)*", name="XAB")
+        p.rename_atom("H3", "HB1")
+        path = tmp_path / "xab.tmol"
+        Params.loads(p.dumps()).dump_tmol(path, reference_mol=p.mol)
+        db = tmol.inject_params_file(database.ParameterDatabase.get_default(), path)
+        device = torch.device("cpu")
+        pose = engine.extended_pose_stack_from_sequences("AX[XAB]A", param_db=db, device=device)
+        score = engine.beta2016_score_function(device=device, param_db=db)
+        assert torch.isfinite(score.render_whole_pose_scoring_module(pose)(pose.coords)).all()
+        rt = pose.block_type(0, 1)
+        assert rt.properties.polymer.sidechain_chirality == ("l" if stereo == "@@" else "d")
+        moved = import_module("tmol.kinematics").set_named_torsions(pose, 0, 1, "chi1", 63.0)
+        delta = (moved.coords - pose.coords).norm(dim=-1)[0]
+        offset = pose.block_coord_offset[0, 1]
+        assert delta[offset + rt.atom_to_idx["CG"]] > 0.01
+        for atom in ("N", "CA", "C", "CB"):
+            assert delta[offset + rt.atom_to_idx[atom]] < 1e-4
+
+    def test_conflicting_charge(self) -> None:
+        p = Params.from_smiles("CC(=O)[O-]")
+        q = Params.loads(f"CHARGE {p.CHARGE[0].atom} FORMAL +1\n" + p.dumps())
+        with pytest.raises(ValueError, match="Duplicate"):
+            q.to_tmol(reference_mol=p.mol)
+
+    def test_reserved_name(self) -> None:
+        with pytest.raises(ValueError, match="rename_atom"):
+            Params.from_smiles("*N[C@@H](CC)C(=O)*", name="XAB").to_tmol()
+
+    def test_covalent_pair(self, tmp_path: Path) -> None:
+        a = Params.from_smiles("*CCO", name="ZXA")
+        b = Params.from_smiles("*CCC", name="ZXB")
+        path = tmp_path / "pair.tmol"
+        a.dump_tmol_pair(b, path)
+        left, right = tmol.load_params_file(path)
+        (junction,) = left.connection_params
+        assert (junction.block_type1, junction.block_type2) == ("ZXA", "ZXB")
+        assert len(junction.angle_parameters) == 6
+        arrays = []
+        for i, p in enumerate((a, b)):
+            array = biotite.from_mol(p.mol, conformer_id=0, add_hydrogen=False)
+            array = array[array.atom_name != "CONN1"]
+            array.hetero[:] = True
+            array.res_id[:] = i + 1
+            array.res_name[:] = p.NAME
+            array.coord[:, 0] += i * 3
+            arrays.append(array)
+        joined = arrays[0] + arrays[1]
+        joined.bonds.add_bond(0, len(arrays[0]), 1)
+        device = torch.device("cpu")
+        pose, context = engine.pose_stack_from_atom_array(
+            joined,
+            ligand_params_files=[str(path)],
+            device=device,
+            return_context=True,
+            optimize_hydrogens=False,
+        )
+        assert pose.inter_residue_connections[0, 0, 0, 0] == 1
+        score = engine.beta2016_score_function(device=device, param_db=context.parameter_database)
+        assert torch.isfinite(score.render_whole_pose_scoring_module(pose)(pose.coords)).all()
+
+    def test_stereo_mismatch(self) -> None:
+        p = Params.from_smiles("*N[C@@H](CC)C(=O)*", name="XAB")
+        p.rename_atom("H3", "HB1")
+        p.PROPERTIES[0].values[-1] = "D_AA"
+        with pytest.raises(ValueError, match="chirality"):
+            p.to_tmol()
+
+    def test_ligand_motion(self, tmp_path: Path) -> None:
+        p = Params.from_smiles("CCCO", name="ZXQ")
+        p.rename_atom("O1", "OX")
+        path = tmp_path / "motion.tmol"
+        Params.loads(p.dumps()).dump_tmol(path, reference_mol=p.mol)
+        array = biotite.from_mol(p.mol, conformer_id=0, add_hydrogen=False)
+        array.res_name[:] = "ZXQ"
+        array.hetero[:] = True
+        pose = engine.pose_stack_from_atom_array(
+            array,
+            ligand_params_files=[str(path)],
+            device=torch.device("cpu"),
+            optimize_hydrogens=False,
+        )
+        rt = pose.block_type(0, 0)
+        for chi, target, fixed in (("chi1", "OX", "C1"), ("chi2", "H8", "C2")):
+            moved = import_module("tmol.kinematics").set_named_torsions(pose, 0, 0, chi, 87.0)
+            delta = (moved.coords - pose.coords).norm(dim=-1)[0]
+            assert delta[rt.atom_to_idx[target]] > 0.01
+            assert delta[rt.atom_to_idx[fixed]] < 1e-4
+
+    def test_missing_partner(self) -> None:
+        with pytest.raises(ValueError, match="dump_tmol_pair"):
+            Params.from_smiles("*CCO").to_tmol()
+
+    def test_ring_shadows(self) -> None:
+        with pytest.raises(ValueError, match="VIRTUAL_SHADOW"):
+            Params.from_smiles("C1CCCCC1").to_tmol()

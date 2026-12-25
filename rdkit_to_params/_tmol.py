@@ -1,4 +1,4 @@
-"""Optional tmol adapter for standalone Rosetta ligands."""
+"""Optional tmol adapter for Rosetta residues."""
 
 from __future__ import annotations
 
@@ -8,22 +8,31 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from rdkit import Chem
+from rdkit.Chem import rdForceFieldHelpers
 
 try:
     import attr
     from biotite.interface.rdkit import from_mol
     from tmol.database import ParameterDatabase
-    from tmol.database.chemical import ChiSamples, Icoor, Torsion, UnresolvedAtom
+    from tmol.database.chemical import (
+        Atom,
+        ChiSamples,
+        Connection,
+        Icoor,
+        RawResidueType,
+        Torsion,
+        UnresolvedAtom,
+    )
     from tmol.ligand import NonStandardResidueInfo, prepare_single_ligand
     from tmol.ligand import write_params_file as write_params_file
+    from tmol.ligand._connection_params import _connection_record
+    from tmol.ligand._registry import LigandPreparation, _build_cartbonded_params
 except ModuleNotFoundError as exc:
     raise ImportError(
         "Install rdkit-to-params[tmol] on Python 3.12+ to export tmol ligands"
     ) from exc
 
 if TYPE_CHECKING:
-    from tmol.ligand._registry import LigandPreparation
-
     from rdkit_to_params import Params
 
 _SUPPORTED = {
@@ -47,6 +56,8 @@ _SUPPORTED = {
 def _validate_reference(p: Params, mol: Chem.Mol) -> tuple[str, ...]:
     if not mol.GetNumConformers() or not mol.GetConformer().Is3D():
         raise ValueError("A 3D reference conformer is required")
+    if not all(math.isfinite(v) for xyz in mol.GetConformer().GetPositions() for v in xyz):
+        raise ValueError("Non-finite reference coordinates")
     if len(Chem.GetMolFrags(mol)) != 1:
         raise ValueError("Expected a single connected ligand")
     names = []
@@ -72,6 +83,8 @@ def _validate_reference(p: Params, mol: Chem.Mol) -> tuple[str, ...]:
         if elements.get(source.rtype.strip(), "").upper() != symbol.upper():
             raise ValueError(f"Unknown or mismatched element for {source.name} ({source.rtype})")
     formal = {c.atom.strip(): int(c.charge) for c in p.CHARGE}
+    if len(formal) != len(p.CHARGE):
+        raise ValueError("Duplicate CHARGE records")
     if p.NET_FORMAL_CHARGE and p.NET_FORMAL_CHARGE[0].charge != Chem.GetFormalCharge(mol):
         raise ValueError("Net formal charge differs from the reference")
     if not formal.keys() <= set(names) or any(
@@ -94,13 +107,19 @@ def _validate_reference(p: Params, mol: Chem.Mol) -> tuple[str, ...]:
 
 def prepare(p: Params, mol: Chem.Mol | None) -> LigandPreparation:
     """Type a copy using tmol, retaining the source's explicit tree and sampling."""
-    if p.TYPE[0].body != "LIGAND" or p.CONNECT:
-        raise ValueError("Only standalone ligands are supported")
+    polymer = p.TYPE[0].body == "POLYMER"
+    if not polymer and (p.TYPE[0].body != "LIGAND" or p.CONNECT):
+        raise ValueError("Use dump_tmol_pair for two single-port ligands")
     if mol is None:
         raise ValueError("Supply reference_mol for a parsed params file")
-    unsupported = [k for k in p.fields if k not in _SUPPORTED and getattr(p, k)]
+    supported = _SUPPORTED | (
+        {"CONNECT", "PROPERTIES", "FIRST_SIDECHAIN_ATOM", "NUMERIC_PROPERTY"} if polymer else set()
+    )
+    unsupported = [k for k in p.fields if k not in supported and getattr(p, k)]
     if unsupported or any(a.alternate_partial is not None for a in p.ATOM):
         raise ValueError(f"Unsupported ligand records or alternate charges: {unsupported}")
+    if polymer:
+        return _connected(p, mol, peptide=True)[0]
     names = _validate_reference(p, mol)
     if not p.NBR_ATOM or p.NBR_ATOM[0].body.strip() not in names:
         raise ValueError("NBR_ATOM must name a ligand atom")
@@ -201,3 +220,159 @@ def _torsions(
             ChiSamples(f"chi{sample.chi_index}", tuple(sample.samples), tuple(sample.extra[1:]))
         )
     return tuple(torsions), tuple(samples)
+
+
+def _connected(p: Params, mol: Chem.Mol, *, peptide: bool) -> tuple[LigandPreparation, Chem.Mol]:
+    ports = {"LOWER": "N", "UPPER": "C"}
+    if not peptide:
+        ports = {"CONN1": p.CONNECT[0].atom_name.strip()}
+    if (
+        len(p.CONNECT) != len(ports)
+        or {c.connect_name: c.atom_name.strip() for c in p.CONNECT} != ports
+    ):
+        raise ValueError("Expected LOWER on N and UPPER on C")
+    props = {v for entry in p.PROPERTIES for v in entry.values}
+    if peptide and props not in ({"PROTEIN", "ALPHA_AA", "L_AA"}, {"PROTEIN", "ALPHA_AA", "D_AA"}):
+        raise ValueError("Expected explicit L or D alpha amino acid")
+    if any(not a.GetPDBResidueInfo() for a in mol.GetAtoms()):
+        raise ValueError("Missing PDB atom name")
+    if peptide:
+        stereo = "@" if "D_AA" in props else "@@"
+        query = Chem.MolFromSmarts(f"N[C{stereo}H]([!#1])C(=O)")
+        labels = [a.GetPDBResidueInfo().GetName().strip() for a in mol.GetAtoms()]
+        if not any(
+            [labels[m[k]] for k in (0, 1, 3, 4)] == ["N", "CA", "C", "O"]
+            for m in mol.GetSubstructMatches(query, useChirality=True)
+        ):
+            raise ValueError("Backbone names or chirality disagree with the reference")
+    ref = Chem.RWMol(mol)
+    seen = set()
+    for a in reversed(list(ref.GetAtoms())):
+        if a.GetAtomicNum():
+            continue
+        port = a.GetPDBResidueInfo().GetName().strip()
+        if a.GetDegree() != 1 or a.GetBonds()[0].GetBondTypeAsDouble() != 1:
+            raise ValueError("Expected a single bond to the connection dummy")
+        if (
+            port in seen
+            or ports.get(port) != a.GetNeighbors()[0].GetPDBResidueInfo().GetName().strip()
+        ):
+            raise ValueError("Mismatched connection dummy")
+        seen.add(port)
+        a.GetNeighbors()[0].SetNoImplicit(True)
+        ref.RemoveAtom(a.GetIdx())
+    if seen != set(ports):
+        raise ValueError("Missing connection dummy")
+    ref.UpdatePropertyCache()
+    names = _validate_reference(p, ref)
+    if peptide and set(names) & {"H1", "H2", "H3", "OXT"}:
+        raise ValueError("Use rename_atom() for H1/H2/H3/OXT before applying tmol terminal patches")
+    if not p.NBR_ATOM or p.NBR_ATOM[0].body.strip() not in names:
+        raise ValueError("Invalid NBR_ATOM")
+    if any(not math.isfinite(a.partial) or a.alternate_partial is not None for a in p.ATOM):
+        raise ValueError("Expected finite single partial charges")
+    db = ParameterDatabase.get_default().chemical
+    if any(r.name == p.NAME for r in db.residues):
+        raise ValueError("Choose a unique tmol residue name")
+    ala = next(r for r in db.residues if r.name == "ALA")
+    types = {t.name for t in db.atom_types}
+    atoms = tuple(Atom(a.name.strip(), a.rtype.strip()) for a in p.ATOM)
+    if any(a.atom_type not in types for a in atoms):
+        raise ValueError("Unknown tmol atom type")
+    orders = {1: "SINGLE", 2: "DOUBLE", 3: "TRIPLE", 4: "AROMATIC"}
+    bonds = tuple(
+        (
+            b.first.strip(),
+            b.second.strip(),
+            orders[b.order],
+            ref.GetBondBetweenAtoms(
+                names.index(b.first.strip()), names.index(b.second.strip())
+            ).IsInRing(),
+        )
+        for b in p.BOND
+    )
+    tree = _tree(p, set(names) | set(ports))
+    rename = {"LOWER": "down", "UPPER": "up"}
+    tree = tuple(
+        attr.evolve(
+            i,
+            **{
+                k: rename.get(getattr(i, k), getattr(i, k))
+                for k in ("name", "parent", "grand_parent", "great_grand_parent")
+            },
+        )
+        for i in tree
+    )
+    torsions, samples = _torsions(p, {i.name: i.parent for i in tree})
+    mirror = "D_AA" in props
+    polymer = attr.evolve(ala.properties.polymer, sidechain_chirality="d" if mirror else "l")
+    if not peptide:
+        polymer = attr.evolve(
+            polymer,
+            is_polymer=False,
+            polymer_type=None,
+            backbone_type=None,
+            mainchain_atoms=None,
+            sidechain_chirality="NA",
+        )
+    rt = RawResidueType(
+        is_ligand_fragment=not peptide,
+        connections=ala.connections if peptide else (Connection("CONN1", ports["CONN1"]),),
+        default_jump_connection_atom=p.NBR_ATOM[0].body.strip(),
+        name=p.NAME,
+        base_name=p.NAME,
+        name3=p.NAME,
+        io_equiv_class=p.NAME,
+        atoms=atoms,
+        atom_aliases=(),
+        bonds=bonds,
+        icoors=tree,
+        torsions=ala.torsions + torsions if peptide else torsions,
+        chi_samples=samples,
+        properties=attr.evolve(ala.properties, is_canonical=False, polymer=polymer),
+        one_letter_code=None,
+        rama_reference="ALA" if peptide else None,
+        dunbrack_reference=None,
+        reference_mirrored=mirror,
+    )
+    coords = dict(zip(names, ref.GetConformer().GetPositions(), strict=True))
+    return LigandPreparation(
+        rt, {a.name.strip(): a.partial for a in p.ATOM}, _build_cartbonded_params(rt, coords)
+    ), ref
+
+
+def prepare_pair(first: Params, second: Params) -> list[LigandPreparation]:
+    """Join named attachment atoms on a copy for tmol's MMFF94 junction lookup."""
+    if first.NAME == second.NAME:
+        raise ValueError("Use distinct residue names")
+    preps: list[LigandPreparation] = []
+    maps: list[dict[str, int]] = []
+    adjacency: list[dict[str, list[str]]] = []
+    joined = Chem.RWMol()
+    for p in (first, second):
+        if p.mol is None or p.TYPE[0].body != "LIGAND" or len(p.CONNECT) != 1:
+            raise ValueError("Expected two single-port ligands with RDKit references")
+        if any(getattr(p, k) for k in set(p.fields) - _SUPPORTED - {"CONNECT"}):
+            raise ValueError("Unsupported connected ligand records")
+        prep, ref = _connected(p, p.mol, peptide=False)
+        preps.append(prep)
+        offset = joined.GetNumAtoms()
+        names = [a.GetPDBResidueInfo().GetName().strip() for a in ref.GetAtoms()]
+        maps.append({n: offset + i for i, n in enumerate(names)})
+        adjacency.append(
+            {
+                names[a.GetIdx()]: [names[b.GetIdx()] for b in a.GetNeighbors()]
+                for a in ref.GetAtoms()
+            }
+        )
+        joined.InsertMol(ref)
+    left, right = (prep.residue_type for prep in preps)
+    joined.AddBond(
+        maps[0][left.connections[0].atom], maps[1][right.connections[0].atom], Chem.BondType.SINGLE
+    )
+    Chem.SanitizeMol(joined)
+    props = rdForceFieldHelpers.MMFFGetMoleculeProperties(joined)
+    if props is None:
+        raise ValueError("MMFF94 unavailable for this junction")
+    record = _connection_record(joined, props, left, right, maps, ("CONN1", "CONN1"), adjacency)
+    return [replace(preps[0], connection_params=(record,)), preps[1]]

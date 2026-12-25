@@ -171,6 +171,14 @@ class Params(_ParamsIoMixin, _RDKitMixin, _PoserMixin):  # type: ignore[misc]
 
         write_params_file(self.to_tmol(reference_mol=reference_mol), Path(path))
 
+    def dump_tmol_pair(self, partner: Params, path: str | Path) -> None:
+        """Write two single-port ligands and their MMFF94 junction to one tmol file."""
+        if Path(path).suffix.lower() != ".tmol":
+            raise ValueError("Choose a .tmol output file")
+        from rdkit_to_params._tmol import prepare_pair, write_params_file
+
+        write_params_file(prepare_pair(self, partner), Path(path))
+
     def is_aminoacid(self):
         if len(self.TYPE) == 0:
             self.TYPE.append("LIGAND")
