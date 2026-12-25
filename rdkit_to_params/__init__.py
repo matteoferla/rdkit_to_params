@@ -158,7 +158,7 @@ class Params(_ParamsIoMixin, _RDKitMixin, _PoserMixin):  # type: ignore[misc]
             return float("nan")
 
     def to_tmol(self, *, reference_mol: Chem.Mol | None = None) -> LigandPreparation:
-        """Prepare a standalone ligand using a named, explicit-H RDKit conformer."""
+        """Prepare a standalone ligand or internal alpha amino acid using a named, explicit-H RDKit conformer."""
         from rdkit_to_params._tmol import prepare
 
         return prepare(self, reference_mol if reference_mol is not None else self.mol)

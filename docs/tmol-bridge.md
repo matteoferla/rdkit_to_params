@@ -1,6 +1,6 @@
-# Rosetta to tmol conversion plan
+# Rosetta to tmol conversion
 
-The development branch supports standalone ligands. PyPI 1.3.10 has no converter. For native
+The experimental bridge targets tmol 1.1.0. For native
 generation from SMILES, use [tmol.ligand](https://github.com/RosettaCommons/tmol/tree/master/tmol/ligand).
 
 ## Why import an existing file?
@@ -10,7 +10,7 @@ chosen atom tree and a restricted set of rotatable bonds. Starting again from
 SMILES can change each of these. The historical tmol reader discarded polymer
 connections and partial charges. Upstream [removed Rosetta compatibility](https://github.com/RosettaCommons/tmol/pull/513).
 
-## First implementation
+## Standalone ligands
 
 Use the [tested example](../README.md#export-a-standalone-ligand-to-tmol).
 The optional dependency is pinned to tmol 1.1.0. That release has no
@@ -28,25 +28,38 @@ The optional dependency is pinned to tmol 1.1.0. That release has no
   atom. It converts degrees to radians for ICOORs. Rosetta MM types,
   neighbour radius, comments and one-letter codes are not exported.
   CUT_BOND raises a warning because tmol handles ring closure separately.
-- Unsupported headers, alternate charges, unknown atom types and polymer
-  or covalent connections stop conversion. The writer requires a separate
-  `.tmol` path. The in-memory method returns a tmol ligand preparation.
+- Alternate charges, unknown records, Rosetta virtual ring shadows and NU
+  sampling stop conversion. Preserve the original file for these features.
 
-Native round trips and CPU scoring cover ethanol, acetate, ethylammonium
-and toluene. These checks establish that the examples load and score.
-They do not establish equivalence to Rosetta energies.
+## Connected residues
 
-## Delivery and documentation
+Use the [connected examples](../README.md#export-connected-residues).
+Both paths require atom types in the default tmol database. They use the
+named reference coordinates for internal Cartesian bonded terms and the
+Rosetta entries for partial charges, CHIs and the ICOOR tree.
 
-1. Standalone ligands are implemented. Expand coverage of stereochemistry,
-   rare atom types and ring closures before broadening support.
-2. Cover curated atom trees and frozen torsions. Verify which atoms move when
-   each torsion changes. Document the name map and any unsupported features.
-3. Add noncanonical polymers with explicit connection geometry and chirality,
-   then covalent groups with cross-residue parameters. Test in connected poses.
-4. Assess reverse conversion separately. Do not promise score equivalence.
+- Internal alpha amino acids require a named N, CA, C and O, plus LOWER on N
+  and UPPER on C. The exporter checks the L/D declaration against RDKit,
+  maps the ports to down/up and borrows alanine backbone torsions and
+  Ramachandran reference, mirrored for D. There is no Dunbrack reference.
+  FIRST_SIDECHAIN_ATOM and numeric properties such as Rosetta REFERENCE
+  energy are omitted. Terminal residues and specialised backbones are untested.
+- A pair requires distinct names and one CONN1 dummy per ligand. tmol's
+  MMFF94 lookup supplies the joining length and angles on both sides.
+  Missing parameters stop export. This route does not fit charges or
+  junction torsions, patch a protein side chain or support multiple links.
+  Supply a bonded structure with matching names for pose construction.
 
-For each supported route, publish an executable example alongside its tests.
-Show the exact inputs, fields preserved, fields regenerated and expected
-failures. Add the route to the README decision table and agent guidance only
-when the corresponding public method exists.
+## Validation and reverse conversion
+
+[Integration tests](../tests/test_tmol.py) reload native files, inject the
+database and score on CPU. Cases include charged ligands, both stereoisomers
+of butan-2-ol, chloroethane, cyclobutane, toluene, L/D tripeptides and a
+two-fragment ligand. Movement tests change named CHIs and check moving
+and stationary atoms. No score equivalence with Rosetta is assumed.
+
+A native file alone lacks the original Rosetta MM types, neighbour radius,
+comments and ring sampling instructions. General reverse conversion would
+have to invent these. Keep the original params file as the editing source.
+For a charge update, validate the named graph and use the structured
+[editing workflow](../README.md#edit-an-existing-params-file).

@@ -261,3 +261,12 @@ class TestTmol:
     def test_ring_shadows(self) -> None:
         with pytest.raises(ValueError, match="VIRTUAL_SHADOW"):
             Params.from_smiles("C1CCCCC1").to_tmol()
+
+    def test_connected_examples(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        readme = (Path(__file__).parents[1] / "README.md").read_text()
+        section = readme.split("## Export connected residues", 1)[1]
+        monkeypatch.chdir(tmp_path)
+        for block in section.split("## ", 1)[0].split("```python\n")[1:]:
+            exec(compile(block.split("\n```", 1)[0], "README.md", "exec"), {})
+        assert len(tmol.load_params_file("XAB.tmol")) == 1
+        assert len(tmol.load_params_file("pair.tmol")) == 2

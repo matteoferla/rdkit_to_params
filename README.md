@@ -21,6 +21,8 @@ requires Python 3.10+ and installs RDKit. PyRosetta is optional for editing file
 | SMILES or a prepared RDKit molecule | `Params.from_smiles(smiles)` or `Params.from_mol(mol)` | Generated entries and `p.mol` |
 | Molecule requiring changes before generation | `Params.load_mol(mol)` or `Params.load_smiles(smiles)` | Prepared molecule. Call `p.convert_mol()` after editing |
 | PDB names and a SMILES template | `Params.from_smiles_w_pdbfile(path, smiles, name="LIG")` | Generated entries with mapped names |
+| Standalone ligand or internal L/D alpha amino acid | `p.dump_tmol("LIG.tmol")` | Native tmol file using the named reference |
+| Two ligand fragments with one attachment each | `a.dump_tmol_pair(b, "pair.tmol")` | Both fragments and their MMFF94 junction |
 
 ## Edit an existing params file
 
@@ -168,8 +170,8 @@ Verify the exported charges against the source.
 
 ## Export a standalone ligand to tmol
 
-This experimental feature is available in the development checkout. On Python
-3.12 or newer, install with `uv pip install '.[tmol]'`. The base package does
+For experimental tmol support on Python 3.12+, install with
+`uv add 'rdkit-to-params[tmol]>=1.4.0'` or `uv pip install '.[tmol]'` from source. The base package does
 not import tmol. For new molecules that only need tmol parameters, see
 [tmol.ligand](https://github.com/RosettaCommons/tmol/tree/master/tmol/ligand).
 
@@ -190,9 +192,37 @@ object can use `original.to_tmol()` directly for an in-memory preparation.
 Keep the reference and params atom names synchronised.
 
 The exporter takes charges, ICOORs and CHIs from the Rosetta entries. tmol
-generates its own atom types and Cartesian bonded parameters. Polymer and
-covalent connections are unsupported. See the
-[conversion limits and roadmap](https://github.com/matteoferla/rdkit_to_params/blob/main/docs/tmol-bridge.md).
+generates its own atom types and Cartesian bonded parameters for standalone ligands.
+
+## Export connected residues
+
+For an internal alpha amino acid, keep both named connection dummies.
+The terminal patches reserve H1, H2, H3 and OXT. Rename any collisions
+before export so the entries and reference stay in sync.
+
+```python
+from rdkit_to_params import Params
+
+residue = Params.from_smiles("*N[C@@H](CC)C(=O)*", name="XAB")
+residue.rename_atom("H3", "HB1")
+residue.dump_tmol("XAB.tmol")
+```
+
+For two ligand fragments, each star marks one end of the same single bond.
+Supply both molecule-backed objects. The exporter joins copies to calculate
+the junction parameters. Your input structure must declare the inter-residue
+bond when building the tmol pose.
+
+```python
+from rdkit_to_params import Params
+
+left = Params.from_smiles("*CCO", name="ZXA")
+right = Params.from_smiles("*CCC", name="ZXB")
+left.dump_tmol_pair(right, "pair.tmol")
+```
+
+Review the partial charges for the joined molecule. Fragment charges remain
+as supplied. See the [conversion limits and validation tests](https://github.com/matteoferla/rdkit_to_params/blob/main/docs/tmol-bridge.md).
 
 ## More resources
 

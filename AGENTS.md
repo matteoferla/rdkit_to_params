@@ -15,3 +15,8 @@ For standalone tmol export, use `p.to_tmol()` or `p.dump_tmol("LIG.tmol")`
 with the optional tmol dependency. A parsed file requires `reference_mol=`.
 Check [conversion limits](docs/tmol-bridge.md) before exporting. Avoid
 handwritten YAML and never rebuild a curated ligand from SMILES as a fallback.
+
+For internal L/D alpha amino acids, retain LOWER and UPPER and check
+terminal atom names. For two single-port ligand fragments use
+`left.dump_tmol_pair(right, "pair.tmol")`. Follow the
+[connected examples](README.md#export-connected-residues).
