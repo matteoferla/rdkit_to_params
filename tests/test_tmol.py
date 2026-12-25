@@ -270,3 +270,14 @@ class TestTmol:
             exec(compile(block.split("\n```", 1)[0], "README.md", "exec"), {})
         assert len(tmol.load_params_file("XAB.tmol")) == 1
         assert len(tmol.load_params_file("pair.tmol")) == 2
+
+    def test_peptide_metadata(self) -> None:
+        p = Params.from_smiles("*N[C@@H](CC)C(=O)*", name="XAB")
+        p.rename_atom("H3", "HB1")
+        p.FIRST_SIDECHAIN_ATOM[0].body = "ZZ"
+        with pytest.raises(ValueError, match="FIRST_SIDECHAIN_ATOM"):
+            p.to_tmol()
+        p.FIRST_SIDECHAIN_ATOM[0].body = "CB"
+        p.NUMERIC_PROPERTY[0].tag = "CUSTOM"
+        with pytest.raises(ValueError, match="NUMERIC_PROPERTY"):
+            p.to_tmol()

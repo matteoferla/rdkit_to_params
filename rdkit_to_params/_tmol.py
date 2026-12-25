@@ -265,6 +265,20 @@ def _connected(p: Params, mol: Chem.Mol, *, peptide: bool) -> tuple[LigandPrepar
         raise ValueError("Missing connection dummy")
     ref.UpdatePropertyCache()
     names = _validate_reference(p, ref)
+    if peptide:
+        sidechain = {
+            name
+            for i, name in enumerate(names)
+            if name not in {"N", "CA", "C", "O"} and ref.GetAtomWithIdx(i).GetAtomicNum() > 1
+        }
+        if p.FIRST_SIDECHAIN_ATOM and p.FIRST_SIDECHAIN_ATOM[0].body.strip() not in sidechain:
+            raise ValueError("FIRST_SIDECHAIN_ATOM must name a side-chain heavy atom")
+        if any(
+            prop.tag != "REFERENCE" or not math.isfinite(prop.value) for prop in p.NUMERIC_PROPERTY
+        ):
+            raise ValueError(
+                "Unsupported NUMERIC_PROPERTY. Only finite Rosetta REFERENCE is recognised"
+            )
     if peptide and set(names) & {"H1", "H2", "H3", "OXT"}:
         raise ValueError("Use rename_atom() for H1/H2/H3/OXT before applying tmol terminal patches")
     if not p.NBR_ATOM or p.NBR_ATOM[0].body.strip() not in names:

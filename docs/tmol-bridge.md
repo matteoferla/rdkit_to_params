@@ -42,8 +42,9 @@ Rosetta entries for partial charges, CHIs and the ICOOR tree.
   and UPPER on C. The exporter checks the L/D declaration against RDKit,
   maps the ports to down/up and borrows alanine backbone torsions and
   Ramachandran reference, mirrored for D. There is no Dunbrack reference.
-  FIRST_SIDECHAIN_ATOM and numeric properties such as Rosetta REFERENCE
-  energy are omitted. Terminal residues and specialised backbones are untested.
+  FIRST_SIDECHAIN_ATOM must identify a side-chain heavy atom. It and the
+  finite Rosetta REFERENCE energy are omitted. Other numeric properties
+  stop conversion. Terminal residues and specialised backbones are untested.
 - A pair requires distinct names and one CONN1 dummy per ligand. tmol's
   MMFF94 lookup supplies the joining length and angles on both sides.
   Missing parameters stop export. This route does not fit charges or
