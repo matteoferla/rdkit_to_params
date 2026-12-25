@@ -1,3 +1,6 @@
+import math
+
+import pyrosetta
 import pytest
 
 from rdkit_to_params import Params
@@ -42,7 +45,7 @@ class TestResidueRegressions:
         p = Params.from_smiles("*NCC(=O)*")
         assert not set(p.PROPERTIES[0].values) & {"L_AA", "D_AA"}
         assert not p.CHI
-        assert not p.FIRST_SIDECHAIN_ATOM
+        assert p.FIRST_SIDECHAIN_ATOM[0].body == "NONE"
 
     @pytest.mark.parametrize("value", ["-0.271139095475", "0.271139095475", "+1.23e-5"])
     @pytest.mark.parametrize("gap", [" ", "  ", "   ", "\t"])
@@ -150,3 +153,48 @@ class TestResidueRegressions:
         mol.GetAtomWithIdx(1).SetDoubleProp("_GasteigerCharge", 0.125)
         p = Params.from_mol(mol)
         assert [a.partial for a in p.ATOM][:2] == [0, 0.125]
+
+    @pytest.mark.parametrize("size", [3, 4, 7, 8, 9, 12])
+    def test_unsupported_ring(self, size: int) -> None:
+        with pytest.warns(UserWarning, match="ADD_RING"):
+            p = Params.from_smiles("C1" + "C" * (size - 1) + "1")
+        assert p.CUT_BOND
+        assert not p.ADD_RING and not p.NU and not p.VIRTUAL_SHADOW
+        if size in {7, 8}:
+            p.add_ring_virtual_shadows(extended=True)
+            assert len(p.ADD_RING) == 1
+
+    def test_metadata_survives(self) -> None:
+        p = Params.load_smiles("*N[C@@H](Cc1ccc(F)cc1)C(*)=O", name="TST")
+        p.BACKBONE_AA.append("PHE")
+        p.MAINCHAIN_ATOMS.append("N CA C")
+        p.METAL_BINDING_ATOMS.append("O")
+        p.ACT_COORD_ATOMS.append("CG CZ END")
+        keys = ("BACKBONE_AA", "MAINCHAIN_ATOMS", "METAL_BINDING_ATOMS", "ACT_COORD_ATOMS")
+        expected = [str(getattr(p, k)) for k in keys]
+        for _ in range(2):
+            p.convert_mol()
+            loaded = Params.loads(p.dumps())
+            assert [str(getattr(loaded, k)) for k in keys] == expected
+            assert loaded.FIRST_SIDECHAIN_ATOM[0].body == "CB"
+
+    def test_aib_boundary(self) -> None:
+        p = Params.from_smiles("*NC(C)(C)C(=O)*")
+        assert p.FIRST_SIDECHAIN_ATOM[0].body == p.ATOM[4].name.strip() == "CB1"
+
+    @pytest.mark.parametrize("size", [9, 12])
+    def test_macrocycle_scores(self, size: int) -> None:
+
+        with pytest.warns(UserWarning, match="ADD_RING"):
+            p = Params.from_smiles("C1" + "C" * (size - 1) + "1", name="ZMG")
+        pose = Params.loads(p.dumps()).to_pose()
+        assert math.isfinite(pyrosetta.get_fa_scorefxn()(pose))
+
+    def test_renamed_sidechain(self) -> None:
+        p = Params.load_smiles("*N[C@@H](CC)C(=O)*")
+        p.rename_atom("CB", "BX")
+        p.convert_mol()
+        assert p.FIRST_SIDECHAIN_ATOM[0].body == "BX"
+        p.FIRST_SIDECHAIN_ATOM.append("CG")
+        p.convert_mol()
+        assert p.FIRST_SIDECHAIN_ATOM[0].body == "CG"

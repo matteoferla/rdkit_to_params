@@ -333,9 +333,15 @@ Do note:
 ## Geometry and sampling
 
 For generic atom types use `Params.from_mol(mol, generic=True)`. Check that
-the target residue type set recognises the assigned types. For non-aromatic
-rings, verify scoring as well as loading. Some ring sizes have no corresponding
-Rosetta conformer set. See [issue 17](https://github.com/matteoferla/rdkit_to_params/issues/17).
+the target residue type set recognises the assigned types. Automatic ring sampling
+uses five- and six-membered non-aromatic rings. Other sizes retain CUT_BOND but
+omit ADD_RING, NU and virtual shadow generation with a warning. With seven- and
+eight-membered aliphatic conformer sets available for your score function, call
+`p.add_ring_virtual_shadows(extended=True)` on the molecule-backed object.
+
+Conversion retains backbone, mainchain, metal-binding and active-coordinate
+metadata. For alpha amino acids it derives FIRST_SIDECHAIN_ATOM from emitted
+heavy-atom order unless explicitly supplied. Glycine uses NONE.
 
 ### ICOOR atom tree
 
