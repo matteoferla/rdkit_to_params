@@ -15,6 +15,12 @@ from rdkit_to_params.entries import Entries
 class _ParamsIoMixin(_ParamsInitMixin):
     @classmethod
     def load(cls, filename: str, skip_unknown: bool = True) -> "_ParamsIoMixin":
+        """Read a Rosetta file into editable entries without regenerating a molecule.
+
+        Rename atoms with ``p.rename_atom(old, new)`` and save with ``p.dump(output)``.
+        Unrecognised headers warn and populate ``p.OTHERS`` by default. Pass
+        ``skip_unknown=False`` to raise instead.
+        """
         self: _ParamsIoMixin
         if hasattr(cls, "__name__"):
             self = cls()
@@ -27,6 +33,7 @@ class _ParamsIoMixin(_ParamsInitMixin):
 
     @classmethod
     def loads(cls, text: str, skip_unknown: bool = True) -> "_ParamsIoMixin":
+        """Parse params text in memory with the same unknown-header policy as ``load``."""
         self: _ParamsIoMixin
         if hasattr(cls, "__name__"):
             self = cls()
@@ -78,6 +85,7 @@ class _ParamsIoMixin(_ParamsInitMixin):
             self.comments.append(sline)
 
     def dumps(self, html: bool = False) -> str:
+        """Serialise the current entries as params text or, with ``html=True``, display HTML."""
         assert self.NBR_ATOM and self.NBR_ATOM[0], "Undeclared NBR_ATOM entry"
         assert self.NBR_RADIUS and self.NBR_RADIUS[0], "Undeclared NBR_RADIUS entry"
         if not html:
@@ -134,6 +142,7 @@ class _ParamsIoMixin(_ParamsInitMixin):
             return "<br>".join(lines)
 
     def dump(self, filename: str) -> None:
+        """Write the current entries to a file, replacing any existing contents."""
         with open(filename, "w") as w:
             w.write(self.dumps())
 

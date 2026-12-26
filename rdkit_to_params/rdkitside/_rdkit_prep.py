@@ -688,8 +688,6 @@ class _RDKitPrepMixin(_RDKitRenameMixin):
                        for m in matches):
                     self.PROPERTIES.append(label)
                     break
-            if len(alpha_h) < 2:
-                self.FIRST_SIDECHAIN_ATOM.append("CB")
 
     def greekify(self, ascii: bool = True) -> None:
         """

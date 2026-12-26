@@ -9,7 +9,7 @@ and to the `params.ATOM[n].rtype` string.
 
 Example:
 
-```jupyterpython
+```python
 from rdkit import Chem
 from rdkit_to_params import Params
 
@@ -31,7 +31,7 @@ for smiles in ('CC[NH3+]','CC[NH2]','C=C[NH2]','CC[OH]','CC[OH2+]','CC[O-]','C=C
 
 To see what the different atom type properties one could inspect a residue in pyrosetta
 
-```jupyterpython
+```python
 at = pose.residue(1).atom_type(1)
 at.get_all_properties()
 ```

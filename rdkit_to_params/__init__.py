@@ -9,7 +9,12 @@ from __future__ import annotations
 import logging
 import os
 import re
+from pathlib import Path
+from typing import TYPE_CHECKING
 from warnings import warn
+
+if TYPE_CHECKING:
+    from tmol.ligand._registry import LigandPreparation
 
 #################### base classes ######################################################################################
 from rdkit_to_params._io_mixin import _ParamsIoMixin  # in turn inherits _ParamsInitMixin
@@ -105,55 +110,27 @@ except ImportError as rdkit_error:
 
 class Params(_ParamsIoMixin, _RDKitMixin, _PoserMixin):  # type: ignore[misc]
     """
-    ``Params`` creates and manipulates params files. It can handles several types of params operations,
-    such as "atom name surgery" and ``rdkit.Chem.Mol`` to a params file.
+    Edit existing Rosetta params files or generate entries from an RDKit molecule.
 
-    ## Key methods
+    For an existing file, use the structured entries directly::
 
-    * ``Params.load(filename)`` will instantiate from file.
-    * ``Params.from_mol(mol)`` will instantiate from ``Chem.Mol``
-    * ``p.dump(filename)`` will save a file.
-    * ``loads`` and ``dumps`` for strings.
-    * ``p.fields`` will return all header fields.
-    * ``p.test`` tests the params file in PyRosetta.
-    * ``p.rename_atom(old, new)`` changes an atom name
+        p = Params.load("PHE.params")
+        p.rename_atom("CB", "CX")
+        p.dump("edited.params")
+        checked = Params.load("edited.params")
 
-    ## Attributes
+    Use ``Params.loads(text)`` and ``p.dumps()`` in memory. A parsed file has
+    no RDKit molecule. Use ``Params.from_mol(mol)`` or ``Params.from_smiles(smiles)``
+    for generation. To change a molecule before generation, prepare it with
+    ``load_mol`` or ``load_smiles``, then call ``convert_mol()`` once.
 
-    The attributes are generally the uppercase line headers, with a few exceptions.
+    Most uppercase headers are collections of entries, including singletons
+    such as ``IO_STRING[0]``. Access the three-letter code through ``p.NAME``.
+    Both bond headers share ``p.BOND``. Polymer and ligand connections share
+    ``p.CONNECT``. Inspect unrecognised records in ``p.OTHERS``.
 
-    * `.comments` is for # lines
-    * "BOND_TYPE" and "BOND" are merged into ``.BOND``.
-    * "UPPER", "LOWER" and "CONNECT" are merged into ``.CONNECT``
-
-    With the exception of ``.NAME`` which depends on ``.IO_STRING`` basically
-    all the header type attributes are actually instances of the class `Entries`, which holds a sequence of specific entries.
-    see `entry.py` for the properties of each.
-    These can be a singleton, such as `.IO_STRING` which when a new line is added it gets overwritten instead, or not like say `.ATOM`.
-    That is to say that ``.ATOM[0]`` will give the first atom as expected, but this has to be done for ``.IO_STRING[0]`` too.
-
-    Atomnames...
-
-    * ``p.get_correct_atomname`` will return the 4 letter name of the atom with nice spacing.
-    * ``p.rename_atom`` will change one atomname to a new one across all entries.
-    * ``BOND``, ``CHI``, ``CUT_BOND`` entries store 4 char atomnames as ``.first``, ``.second``, ``.third``, ``.fourth``.
-    * ``ICOOR_INTERNAL`` entries store 5 char atomnames as ``.child``,``.parent``,``.second_parent``,``.third_parent``.
-    * ``ATOM_ALIAS``, ``NBR_ATOM``, ``FIRST_SIDECHAIN_ATOM``, ``ADD_RING`` are just ``entries.GenericEntries`` instances, where ``.body`` is a string which will contain the atomname.
-    * ``METAL_BINDING_ATOMS``, ``ACT_COORD_ATOMS`` are ``entries.GenericListEntries`` instances where ``.values`` is a list of string with maybe atomnames.
-
-    ## Inheritance
-
-    It inherits several class,
-    which are not not mean to be used standalone, except for testing.
-
-    The pyrosetta and rdkit functionality are dependent on these being installed.
-
-    * ``_ParamsIoMixin`` adds read write, and inherits
-    * ``_ParamsInitMixin`` which adds the basics.
-    * ``_PoserMixin`` is a base that adds pyrosetta functionality if avaliable.
-    * ``_RDKitCovertMixin``, which adds rdkit ``from_mol`` conversion functionality, the class is split in two, the other part being
-    * ``_RDKitParamsPrepMixin``, which prepares the molecule for `_RDKitCovertMixin.from_mol``.
-
+    Use ``rename_atom`` to update linked records. Edit ``atom.partial`` on
+    ``p.ATOM`` for partial charges. Formal charges are separate entries.
     """
 
     log = logging.getLogger(__name__)
@@ -179,6 +156,28 @@ class Params(_ParamsIoMixin, _RDKitMixin, _PoserMixin):  # type: ignore[misc]
             return float(self.NBR_RADIUS[0].body)
         else:
             return float("nan")
+
+    def to_tmol(self, *, reference_mol: Chem.Mol | None = None) -> LigandPreparation:
+        """Prepare a standalone ligand or internal alpha amino acid using a named, explicit-H RDKit conformer."""
+        from rdkit_to_params._tmol import prepare
+
+        return prepare(self, reference_mol if reference_mol is not None else self.mol)
+
+    def dump_tmol(self, path: str | Path, *, reference_mol: Chem.Mol | None = None) -> None:
+        """Write a native tmol file after checking the ligand and its reference."""
+        if Path(path).suffix.lower() != ".tmol":
+            raise ValueError("Choose a .tmol output file to protect the Rosetta input")
+        from rdkit_to_params._tmol import write_params_file
+
+        write_params_file(self.to_tmol(reference_mol=reference_mol), Path(path))
+
+    def dump_tmol_pair(self, partner: Params, path: str | Path) -> None:
+        """Write two single-port ligands and their MMFF94 junction to one tmol file."""
+        if Path(path).suffix.lower() != ".tmol":
+            raise ValueError("Choose a .tmol output file")
+        from rdkit_to_params._tmol import prepare_pair, write_params_file
+
+        write_params_file(prepare_pair(self, partner), Path(path))
 
     def is_aminoacid(self):
         if len(self.TYPE) == 0:
@@ -310,8 +309,10 @@ class Params(_ParamsIoMixin, _RDKitMixin, _PoserMixin):  # type: ignore[misc]
 
     def _rename_atom_in_entries(self, oldname, newname):
         """Rename an atom across all entry types. Refactored for lower complexity."""
-        # Early exit for empty params
-        if len(self.ATOM) == 0:
+        # ↓ Metadata can be staged between load_smiles() and convert_mol().
+        if not self.ATOM:
+            self._update_generic_entries(oldname, newname.strip())
+            self._update_generic_list_entries(oldname, newname.strip())
             return None
 
         # Handle connection atoms (CONN, LOWER, UPPER, etc.)
@@ -418,7 +419,11 @@ class Params(_ParamsIoMixin, _RDKitMixin, _PoserMixin):  # type: ignore[misc]
         for entry_type in entry_types:
             for entry in getattr(self, entry_type):
                 if oldname.strip() in entry.body:
-                    entry.body = re.sub(pattern, newname, entry.body)
+                    updated = re.sub(pattern, newname, entry.body)
+                    if (entry.body == self._generated_sidechain_value
+                            and entry is self._generated_sidechain_entry):
+                        self._generated_sidechain_value = updated
+                    entry.body = updated
 
     def _update_generic_list_entries(self, oldname: str, newname: str) -> None:
         """Update atom name in entries with list values."""
@@ -445,8 +450,10 @@ class Params(_ParamsIoMixin, _RDKitMixin, _PoserMixin):  # type: ignore[misc]
         Estimate the ``ref_nc`` reference energy for a non-canonical amino acid
         from RDKit molecular descriptors.
 
-        Formula (LOO R²=0.65, RMSE≈1.0 REU):
+        Formula (LOO R²=0.65, RMSE≈1.0 REU)::
+
             ref ≈ −5.01 + 1.97 × MR/heavy − 1.28 × NOCount + 1.32 × NumHBD − 1.48 × |Charge|
+
         With −2.8 REU correction for proline-like (aliphatic ring) residues.
 
         :return: estimated reference energy in REU

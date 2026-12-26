@@ -8,6 +8,7 @@ __doc__ = """
 ########################################################################################################################
 
 import random
+import warnings
 from collections import defaultdict, deque, namedtuple
 from typing import Any
 
@@ -15,7 +16,7 @@ import numpy as np
 from rdkit import Chem
 from rdkit.Chem import AllChem
 
-from rdkit_to_params.entries import Entries, NET_FORMAL_CHARGEEntry
+from rdkit_to_params.entries import Entries, GenericEntry, NET_FORMAL_CHARGEEntry
 from rdkit_to_params.rdkitside._rdkit_prep import _RDKitPrepMixin
 from rdkit_to_params.rdkitside.utilities import DummyMasker
 
@@ -47,9 +48,13 @@ class _RDKitCovertMixin(_RDKitPrepMixin):
     _CONVERT_SKIP = frozenset({
         "#", "TYPE", "comment", "IO_STRING", "ROTAMER_AA", "NET_FORMAL_CHARGE",
         "AA", "PROPERTIES", "VARIANT", "<UNKNOWN>",
+        "FIRST_SIDECHAIN_ATOM", "BACKBONE_AA", "MAINCHAIN_ATOMS",
+        "METAL_BINDING_ATOMS", "ACT_COORD_ATOMS",
         "RAMA_PREPRO_FILENAME", "RAMA_PREPRO_RESNAME",
     })
 
+    _generated_sidechain_entry: GenericEntry | None = None
+    _generated_sidechain_value: str | None = None
     _generated_net_entry: NET_FORMAL_CHARGEEntry | None = None
     _generated_net_value: int | None = None
 
@@ -312,6 +317,18 @@ class _RDKitCovertMixin(_RDKitPrepMixin):
         self.log.debug("Filling ATOM records...")
         for atom in self.ordered_atoms:
             self._parse_atom(atom, pcharge_prop_name)
+
+        current = self.FIRST_SIDECHAIN_ATOM[0] if self.FIRST_SIDECHAIN_ATOM else None
+        if self.is_aminoacid() and (current is None or (
+            current.body == self._generated_sidechain_value and current is self._generated_sidechain_entry
+        )):
+            # ↓ Use the emitted order, including renamed and disubstituted residues.
+            sidechain = (self._get_PDBInfo_atomname(a).strip() for a in self.ordered_atoms
+                         if a.GetAtomicNum() > 1 and self._get_PDBInfo_atomname(a).strip()
+                         not in {"N", "CA", "C", "O"})
+            self._generated_sidechain_value = next(sidechain, "NONE")
+            self.FIRST_SIDECHAIN_ATOM.append(self._generated_sidechain_value)
+            self._generated_sidechain_entry = self.FIRST_SIDECHAIN_ATOM[0]
 
     def _parse_atom(self, atom: Chem.Atom, pcharge_prop_name: str = "_GasteigerCharge") -> None:
         self.log.debug(f"Parsing {atom.GetSymbol()} at position {atom.GetIdx()}")
@@ -667,7 +684,7 @@ class _RDKitCovertMixin(_RDKitPrepMixin):
 
     # ============ Virtual Shadow Atoms for Rings ========================================================================
 
-    def add_ring_virtual_shadows(self, aromatic: bool = False) -> None:
+    def add_ring_virtual_shadows(self, aromatic: bool = False, *, extended: bool = False) -> None:
         """Add virtual shadow atoms, NU angles, and ADD_RING entries for ring systems.
 
         Virtual shadow atoms are VIRT-type atoms bonded across the CUT_BOND gap.
@@ -676,13 +693,22 @@ class _RDKitCovertMixin(_RDKitPrepMixin):
 
         Called automatically from ``convert_mol()`` for non-aromatic rings.
 
+        :param extended: allow seven- and eight-membered aliphatic sets if installed
         :param aromatic: if True, also process fully aromatic rings (default: skip them)
         """
         rings = self._get_ring_atom_names()
-        for ring_idx, ring_atoms in enumerate(rings):
+        for ring_atoms in rings:
             if self._should_skip_ring(ring_atoms, aromatic):
                 continue
-            self._add_virtual_shadow_for_ring(ring_idx + 1, ring_atoms)
+            allow_large = extended and self.mol is not None and not self._ring_is_aromatic(ring_atoms)
+            if len(ring_atoms) not in ((5, 6, 7, 8) if allow_large else (5, 6)):
+                warnings.warn(
+                    f"Omitting ADD_RING for {len(ring_atoms)}-membered ring. "
+                    "No ring conformer sampling or cart_bonded_ring contribution for this ring.",
+                    stacklevel=2,
+                )
+                continue
+            self._add_virtual_shadow_for_ring(len(self.ADD_RING) + 1, ring_atoms)
         self._ensure_cyclic_property()
 
     def _should_skip_ring(self, ring_atoms: list[str], aromatic: bool) -> bool:

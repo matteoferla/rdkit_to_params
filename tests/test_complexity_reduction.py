@@ -1,4 +1,6 @@
 """Tests for high-complexity functions before refactoring."""
+from pathlib import Path
+
 import pytest
 from rdkit import Chem
 
@@ -149,18 +151,13 @@ class TestRenameAtomInEntries:
         with pytest.raises(ValueError, match="is too long"):
             params._rename_atom_in_entries(" CA ", "TOOLONG")
 
-    @pytest.mark.skip(reason="Behavior not consistent - CB may not exist in PHE params")
-    def test_rename_atom_already_taken_raises_error(self, official_phe_params):
-        """Test that renaming to an existing name raises ValueError - SKIP: inconsistent behavior."""
-        pytest.skip("CB may not exist in PHE params or validation not enforced")
+    def test_rename_atom_already_taken_raises_error(self, official_phe_params: Path) -> None:
+        """The bundled phenylalanine has both CA and CB."""
         params = Params.load(str(official_phe_params))
-
-        # Check if CB exists
-        cb_exists = any(atom.name.strip() == "CB" for atom in params.ATOM)
-
-        if cb_exists:
-            with pytest.raises(ValueError, match="is already taken"):
-                params._rename_atom_in_entries(" CA ", " CB ")
+        before = params.dumps()
+        with pytest.raises(ValueError, match="is already taken"):
+            params.rename_atom("CA", "CB")
+        assert params.dumps() == before
 
     def test_rename_atom_in_generic_entries(self, official_phe_params):
         """Test renaming atom in generic entries like NBR_ATOM."""
