@@ -419,7 +419,11 @@ class Params(_ParamsIoMixin, _RDKitMixin, _PoserMixin):  # type: ignore[misc]
         for entry_type in entry_types:
             for entry in getattr(self, entry_type):
                 if oldname.strip() in entry.body:
-                    entry.body = re.sub(pattern, newname, entry.body)
+                    updated = re.sub(pattern, newname, entry.body)
+                    if (entry.body == self._generated_sidechain_value
+                            and entry is self._generated_sidechain_entry):
+                        self._generated_sidechain_value = updated
+                    entry.body = updated
 
     def _update_generic_list_entries(self, oldname: str, newname: str) -> None:
         """Update atom name in entries with list values."""
