@@ -177,22 +177,24 @@ def _tree(p: Params, names: set[str]) -> tuple[Icoor, ...]:
     )
     if len(tree) != len(names) or {i.name for i in tree} != names:
         raise ValueError("Expected one ICOOR per atom")
-    parents = {i.name: i.parent for i in tree}
-    roots = {name for name, parent in parents.items() if name == parent}
-    if len(roots) != 1:
-        raise ValueError("ICOOR tree requires exactly one root")
-    for i in tree:
-        if not {i.parent, i.grand_parent, i.great_grand_parent} <= names:
+    # ↓ tmol positions the first three rows directly, then builds frames in order.
+    placed: set[str] = set()
+    for index, i in enumerate(tree):
+        frame = {i.parent, i.grand_parent, i.great_grand_parent}
+        if not frame <= names:
             raise ValueError("Unknown ICOOR reference")
         if not all(math.isfinite(v) for v in (i.d, i.phi, i.theta)) or i.d < 0:
             raise ValueError("Invalid ICOOR geometry")
-    for child in names:
-        seen: set[str] = set()
-        while child not in roots:
-            if child in seen:
-                raise ValueError("Cycle in ICOOR tree")
-            seen.add(child)
-            child = parents[child]
+        if index == 0:
+            if i.parent != i.name or i.d != 0:
+                raise ValueError("First ICOOR must be the root")
+        elif i.parent not in placed or i.d == 0:
+            raise ValueError("Expected an earlier ICOOR parent and a positive distance")
+        if index == 2 and {i.parent, i.grand_parent} != placed:
+            raise ValueError("Third ICOOR must use both earlier atoms")
+        if index >= 3 and (len(frame) != 3 or not frame <= placed):
+            raise ValueError("ICOOR frame needs three distinct earlier atoms")
+        placed.add(i.name)
     return tree
 
 

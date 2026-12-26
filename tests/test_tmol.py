@@ -281,3 +281,16 @@ class TestTmol:
         p.NUMERIC_PROPERTY[0].tag = "CUSTOM"
         with pytest.raises(ValueError, match="NUMERIC_PROPERTY"):
             p.to_tmol()
+
+    def test_bootstrap_order(self) -> None:
+        p = Params.from_smiles("CCO")
+        root = p.ICOOR_INTERNAL.pop(0)
+        p.ICOOR_INTERNAL.insert(1, root)
+        with pytest.raises(ValueError, match="ICOOR"):
+            p.to_tmol()
+
+    def test_forward_frame(self) -> None:
+        p = Params.from_smiles("CCO")
+        p.ICOOR_INTERNAL[3].third_parent = p.ICOOR_INTERNAL[-1].child
+        with pytest.raises(ValueError, match="ICOOR"):
+            p.to_tmol()

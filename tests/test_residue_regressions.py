@@ -2,6 +2,7 @@ import math
 
 import pyrosetta
 import pytest
+from rdkit import Chem
 
 from rdkit_to_params import Params
 from rdkit_to_params.constraint import Constraints
@@ -198,3 +199,24 @@ class TestResidueRegressions:
         p.FIRST_SIDECHAIN_ATOM.append("CG")
         p.convert_mol()
         assert p.FIRST_SIDECHAIN_ATOM[0].body == "CG"
+
+    def test_staged_metadata_rename(self) -> None:
+        p = Params.load_smiles("*N[C@@H](CC)C(=O)*")
+        p.METAL_BINDING_ATOMS.append("CB")
+        p.FIRST_SIDECHAIN_ATOM.append("CB")
+        p.rename_atom("CB","BX")
+        p.convert_mol()
+        assert p.METAL_BINDING_ATOMS[0].values[0].strip() == "BX"
+        assert p.FIRST_SIDECHAIN_ATOM[0].body.strip() == "BX"
+
+    def test_reordered_aib(self) -> None:
+        p = Params.from_smiles("*NC(C)(C)C(=O)*")
+        order = list(range(p.mol.GetNumAtoms()))
+        a,b = (p.get_atom_by_name(name).GetIdx() for name in ("CB1","CB2"))
+        order[a],order[b] = b,a
+        p.mol = Chem.RenumberAtoms(p.mol,order)
+        p.convert_mol()
+        assert p.FIRST_SIDECHAIN_ATOM[0].body == p.ATOM[4].name.strip() == "CB2"
+        p.FIRST_SIDECHAIN_ATOM[0].body = "CB1"
+        p.convert_mol()
+        assert p.FIRST_SIDECHAIN_ATOM[0].body == "CB1"

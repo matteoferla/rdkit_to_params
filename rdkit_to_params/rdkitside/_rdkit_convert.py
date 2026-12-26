@@ -16,7 +16,7 @@ import numpy as np
 from rdkit import Chem
 from rdkit.Chem import AllChem
 
-from rdkit_to_params.entries import Entries, NET_FORMAL_CHARGEEntry
+from rdkit_to_params.entries import Entries, GenericEntry, NET_FORMAL_CHARGEEntry
 from rdkit_to_params.rdkitside._rdkit_prep import _RDKitPrepMixin
 from rdkit_to_params.rdkitside.utilities import DummyMasker
 
@@ -53,6 +53,8 @@ class _RDKitCovertMixin(_RDKitPrepMixin):
         "RAMA_PREPRO_FILENAME", "RAMA_PREPRO_RESNAME",
     })
 
+    _generated_sidechain_entry: GenericEntry | None = None
+    _generated_sidechain_value: str | None = None
     _generated_net_entry: NET_FORMAL_CHARGEEntry | None = None
     _generated_net_value: int | None = None
 
@@ -316,12 +318,17 @@ class _RDKitCovertMixin(_RDKitPrepMixin):
         for atom in self.ordered_atoms:
             self._parse_atom(atom, pcharge_prop_name)
 
-        if self.is_aminoacid() and not self.FIRST_SIDECHAIN_ATOM:
+        current = self.FIRST_SIDECHAIN_ATOM[0] if self.FIRST_SIDECHAIN_ATOM else None
+        if self.is_aminoacid() and (current is None or (
+            current.body == self._generated_sidechain_value and current is self._generated_sidechain_entry
+        )):
             # ↓ Use the emitted order, including renamed and disubstituted residues.
             sidechain = (self._get_PDBInfo_atomname(a).strip() for a in self.ordered_atoms
                          if a.GetAtomicNum() > 1 and self._get_PDBInfo_atomname(a).strip()
                          not in {"N", "CA", "C", "O"})
-            self.FIRST_SIDECHAIN_ATOM.append(next(sidechain, "NONE"))
+            self._generated_sidechain_value = next(sidechain, "NONE")
+            self.FIRST_SIDECHAIN_ATOM.append(self._generated_sidechain_value)
+            self._generated_sidechain_entry = self.FIRST_SIDECHAIN_ATOM[0]
 
     def _parse_atom(self, atom: Chem.Atom, pcharge_prop_name: str = "_GasteigerCharge") -> None:
         self.log.debug(f"Parsing {atom.GetSymbol()} at position {atom.GetIdx()}")

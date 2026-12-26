@@ -309,8 +309,10 @@ class Params(_ParamsIoMixin, _RDKitMixin, _PoserMixin):  # type: ignore[misc]
 
     def _rename_atom_in_entries(self, oldname, newname):
         """Rename an atom across all entry types. Refactored for lower complexity."""
-        # Early exit for empty params
-        if len(self.ATOM) == 0:
+        # ↓ Metadata can be staged between load_smiles() and convert_mol().
+        if not self.ATOM:
+            self._update_generic_entries(oldname, newname.strip())
+            self._update_generic_list_entries(oldname, newname.strip())
             return None
 
         # Handle connection atoms (CONN, LOWER, UPPER, etc.)
